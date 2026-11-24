@@ -83,7 +83,7 @@ export const Footer: React.FC<FooterProps> = ({
               </li>
               <li>
                 <button type="button" onClick={() => handleNav('contact')} className="hover:text-[#fcfcfc] transition-colors">
-                  Contact & Briefing
+                  Contact &amp; Briefing
                 </button>
               </li>
             </ul>
@@ -174,6 +174,14 @@ export const Footer: React.FC<FooterProps> = ({
             <span>EXCEPTIONAL 3D VISUAL QUALITY</span>
             <span aria-hidden="true" className="text-[#fe1e34]">·</span>
             <span>INTERNATIONAL COMMISSIONS</span>
+            <span aria-hidden="true" className="text-[#262525]">·</span>
+            <button
+              type="button"
+              onClick={() => handleNav('crm')}
+              className="hover:text-[#fe1e34] transition-colors uppercase"
+            >
+              Studio Admin
+            </button>
           </div>
         </div>
       </div>

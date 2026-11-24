@@ -1,12 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { PageType, PortfolioCategory, ProjectItem } from '../../types.ts';
-import { CURATED_PROJECTS } from '../../data/studioData.ts';
+import { PageType, PortfolioCategory, ProjectItem, SectorIconKey } from '../../types.ts';
+import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
 import { filterProjectsByCategory } from '../../utils/calculator.ts';
-import { CinematicOrrinRibbon } from '../portfolio/CinematicOrrinRibbon.tsx';
-import { CategoryTileNav } from '../portfolio/CategoryTileNav.tsx';
-import { OpaqueProjectStack } from '../portfolio/OpaqueProjectStack.tsx';
+import { PortfolioKineticShowcase } from '../portfolio/PortfolioKineticShowcase.tsx';
+import { SectorRibbonGallery } from '../portfolio/SectorRibbonGallery.tsx';
 import { soundFX } from '../../utils/soundFX.ts';
 import {
   ArrowUpRight,
@@ -24,11 +23,7 @@ import {
   ArrowDown,
   Gamepad2,
   Building2,
-  Search,
   LayoutGrid,
-  Eye,
-  X,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -38,19 +33,32 @@ interface PortfolioPageProps {
   onNavigate: (page: PageType) => void;
   onSelectProject: (project: ProjectItem) => void;
   onRequestClick: (preselectedType?: string, preselectedBudget?: string) => void;
+  isPageReady?: boolean;
+  initialSector?: PortfolioCategory | null;
+  sectorJumpKey?: number;
 }
 
 export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   onNavigate,
   onSelectProject,
   onRequestClick,
+  isPageReady = true,
+  initialSector = null,
+  sectorJumpKey = 0,
 }) => {
-  const [selectedCategory, setSelectedCategory] = useState<PortfolioCategory>('all');
+  const [selectedCategory, setSelectedCategory] = useState<PortfolioCategory>(
+    initialSector || 'all'
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [visibleCount, setVisibleCount] = useState<number>(18);
-  const [viewMode, setViewMode] = useState<'both' | '3d' | 'grid'>('both');
-  const [activeSection, setActiveSection] = useState<'intro' | 'showroom' | 'commission'>('intro');
+  const [viewMode, setViewMode] = useState<'ribbon' | 'both' | 'grid'>('ribbon');
+  const [ribbonTriggerKey, setRibbonTriggerKey] = useState<number>(0);
+  const [activeSection, setActiveSection] = useState<'intro' | 'showroom' | 'commission'>(
+    initialSector ? 'showroom' : 'intro'
+  );
   const [showStickyDock, setShowStickyDock] = useState<boolean>(false);
+  const [isInsideRibbon, setIsInsideRibbon] = useState<boolean>(false);
+  const handledJumpKeyRef = useRef<number>(0);
 
   // Section Refs for scroll tracking & navigation
   const pageContainerRef = useRef<HTMLDivElement>(null);
@@ -59,111 +67,138 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   const commissionSectionRef = useRef<HTMLElement>(null);
 
   // Animated DOM element refs for GSAP ScrollTrigger
-  const showroomHeaderRef = useRef<HTMLDivElement>(null);
-  const categoryNavRef = useRef<HTMLDivElement>(null);
   const showroomStackRef = useRef<HTMLDivElement>(null);
   const conduit1Ref = useRef<HTMLDivElement>(null);
   const conduit2Ref = useRef<HTMLDivElement>(null);
   const commissionCardRef = useRef<HTMLDivElement>(null);
 
-  // 9 comprehensive categories matching all 217 real studio project commissions
-  const categoryTiles: {
-    id: PortfolioCategory;
-    label: string;
-    count: number;
-    subtitle: string;
-    icon: React.ReactNode;
-  }[] = [
-    {
-      id: 'all',
-      label: 'All Projects',
-      count: CURATED_PROJECTS.length,
-      subtitle: 'Complete Master Archive',
-      icon: <Sparkles className="w-4 h-4" />,
-    },
-    {
-      id: 'product',
-      label: 'Product Design',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'product').length,
-      subtitle: 'Hardware & CMF',
-      icon: <Cpu className="w-4 h-4" />,
-    },
-    {
-      id: 'character',
-      label: 'Characters',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'character').length,
-      subtitle: 'Anatomy & Busts',
-      icon: <Flame className="w-4 h-4" />,
-    },
-    {
-      id: 'industrial',
-      label: 'Industrial CAD',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'industrial').length,
-      subtitle: 'Robotics & Tooling',
-      icon: <Disc3 className="w-4 h-4" />,
-    },
-    {
-      id: 'game-assets',
-      label: 'Game Assets',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'game-assets').length,
-      subtitle: 'Weapons & Environments',
-      icon: <Gamepad2 className="w-4 h-4" />,
-    },
-    {
-      id: '3dprint',
-      label: '3D Prototyping',
-      count: CURATED_PROJECTS.filter((p) => p.category === '3dprint').length,
-      subtitle: 'Additive & SLA',
-      icon: <Box className="w-4 h-4" />,
-    },
-    {
-      id: 'animation',
-      label: 'Animation & CGI',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'animation').length,
-      subtitle: 'Kinetic & Fluid',
-      icon: <Shapes className="w-4 h-4" />,
-    },
-    {
-      id: 'architecture',
-      label: 'Architecture',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'architecture').length,
-      subtitle: 'Spatial & Interiors',
-      icon: <Building2 className="w-4 h-4" />,
-    },
-    {
-      id: 'experimental',
-      label: 'Custom 3D',
-      count: CURATED_PROJECTS.filter((p) => p.category === 'experimental').length,
-      subtitle: 'Specialized Systems',
-      icon: <Layers className="w-4 h-4" />,
-    },
-  ];
+  const { publishedSectors, publishedProjects } = usePortfolioCms();
+
+  const renderSectorIcon = (iconKey: SectorIconKey): React.ReactNode => {
+    switch (iconKey) {
+      case 'sparkles':
+        return <Sparkles className="w-4 h-4" />;
+      case 'cpu':
+        return <Cpu className="w-4 h-4" />;
+      case 'flame':
+        return <Flame className="w-4 h-4" />;
+      case 'disc':
+        return <Disc3 className="w-4 h-4" />;
+      case 'gamepad':
+        return <Gamepad2 className="w-4 h-4" />;
+      case 'box':
+        return <Box className="w-4 h-4" />;
+      case 'shapes':
+        return <Shapes className="w-4 h-4" />;
+      case 'building':
+        return <Building2 className="w-4 h-4" />;
+      case 'layers':
+      default:
+        return <Layers className="w-4 h-4" />;
+    }
+  };
+
+  // Live CMS sector tiles + "All Projects" master scope
+  const categoryTiles = useMemo(
+    () => [
+      {
+        id: 'all' as PortfolioCategory,
+        label: 'All Projects',
+        count: publishedProjects.length,
+        subtitle: 'Complete Master Archive',
+        icon: <Sparkles className="w-4 h-4" />,
+      },
+      ...publishedSectors.map((sector) => ({
+        id: sector.id as PortfolioCategory,
+        label: sector.label,
+        count: publishedProjects.filter((p) => p.category === sector.id).length,
+        subtitle: sector.subtitle,
+        icon: renderSectorIcon(sector.iconKey),
+      })),
+    ],
+    [publishedSectors, publishedProjects]
+  );
+
+  // If an active sector was unpublished or removed in the CRM, fall back safely to 'all'
+  useEffect(() => {
+    if (
+      selectedCategory !== 'all' &&
+      !publishedSectors.some((s) => s.id === selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [selectedCategory, publishedSectors]);
 
   const filteredProjects = filterProjectsByCategory(
-    CURATED_PROJECTS,
+    publishedProjects,
     selectedCategory,
     searchQuery
   );
 
-  // Reset pagination when category or search changes
+  const activeCategoryMeta =
+    categoryTiles.find((c) => c.id === selectedCategory) || categoryTiles[0];
+
+  // Reset pagination & trigger Vante Ribbon animation whenever a sector is selected
   const handleCategorySelect = (cat: PortfolioCategory) => {
     setSelectedCategory(cat);
     setVisibleCount(18);
+    setRibbonTriggerKey((k) => k + 1);
   };
 
-  const handleSearchChange = (q: string) => {
-    setSearchQuery(q);
+  // Selecting a sector from the top Curved Discipline Fan switches into the Ribbon Works Gallery & triggers animation
+  const handleFanSectorSelect = (cat: PortfolioCategory) => {
+    setSelectedCategory(cat);
     setVisibleCount(18);
+    setViewMode((prev) => (prev === 'grid' ? 'ribbon' : prev));
+    setRibbonTriggerKey((k) => k + 1);
+  };
+
+  // When arriving from a Home sector cutout (or deep-link #portfolio?sector=...),
+  // jump straight into that sector's showroom and kick off its Vante 3D Ribbon animation
+  useEffect(() => {
+    if (!initialSector || sectorJumpKey === 0 || sectorJumpKey === handledJumpKeyRef.current) {
+      return;
+    }
+    handledJumpKeyRef.current = sectorJumpKey;
+    setSelectedCategory(initialSector);
+    setVisibleCount(18);
+    setViewMode((prev) => (prev === 'grid' ? 'ribbon' : prev));
+
+    // Allow AnimatePresence page transition & SectorRibbonGallery canvas layout to settle before launching ribbon
+    const timer = window.setTimeout(() => {
+      setRibbonTriggerKey((k) => k + 1);
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [initialSector, sectorJumpKey]);
+
+  const scrollToRibbonGallery = () => {
+    soundFX.playSelect();
+    // Scroll directly onto the Vante Ribbon stage so the intro plays dead-center in the viewport
+    const target = showroomStackRef.current || showroomSectionRef.current;
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   // Scroll listener for sticky dock, active telemetry spine, and GSAP ScrollTrigger
   useEffect(() => {
     const handleScroll = () => {
       const scrollY = window.scrollY;
-      setShowStickyDock(scrollY > 500);
+      const showroomTop = showroomSectionRef.current?.offsetTop ?? 1600;
+      const commissionTop = commissionSectionRef.current?.offsetTop ?? 2800;
 
-      const showroomTop = showroomSectionRef.current?.offsetTop ?? 700;
-      const commissionTop = commissionSectionRef.current?.offsetTop ?? 1800;
+      // Keep the floating conversion dock hidden while viewing the full-screen Vante 3D Ribbon stage
+      // so it never collides with the Vante bottom sector switcher HUD.
+      let insideRibbonStage = false;
+      const stackEl = showroomStackRef.current;
+      if (stackEl) {
+        const rect = stackEl.getBoundingClientRect();
+        insideRibbonStage = rect.top <= window.innerHeight * 0.35 && rect.bottom >= window.innerHeight * 0.65;
+      }
+
+      setIsInsideRibbon(insideRibbonStage);
+      setShowStickyDock(scrollY >= showroomTop - 320 && !insideRibbonStage);
 
       if (scrollY >= commissionTop - 380) {
         setActiveSection('commission');
@@ -178,63 +213,8 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 
     // GSAP ScrollTrigger Parallax & Reveal Sequences
     const ctx = gsap.context(() => {
-      // 1. Showroom Header Entrance Animation
-      if (showroomHeaderRef.current) {
-        gsap.fromTo(
-          showroomHeaderRef.current,
-          { opacity: 0, y: 35 },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 0.9,
-            ease: 'power3.out',
-            scrollTrigger: {
-              trigger: showroomHeaderRef.current,
-              start: 'top 85%',
-              toggleActions: 'play none none reverse',
-            },
-          }
-        );
-      }
-
-      // 2. Category Nav Staggered Reveal
-      if (categoryNavRef.current) {
-        gsap.fromTo(
-          categoryNavRef.current,
-          { opacity: 0, y: 25 },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 0.7,
-            ease: 'power2.out',
-            scrollTrigger: {
-              trigger: categoryNavRef.current,
-              start: 'top 88%',
-              toggleActions: 'play none none reverse',
-            },
-          }
-        );
-      }
-
-      // 3. Showroom 3D Viewport entrance with scale reveal
-      if (showroomStackRef.current) {
-        gsap.fromTo(
-          showroomStackRef.current,
-          { opacity: 0, scale: 0.97, y: 40 },
-          {
-            opacity: 1,
-            scale: 1,
-            y: 0,
-            duration: 1.1,
-            ease: 'power3.out',
-            scrollTrigger: {
-              trigger: showroomStackRef.current,
-              start: 'top 80%',
-              toggleActions: 'play none none reverse',
-            },
-          }
-        );
-      }
+      // Note: Do NOT apply CSS transform (scale/y) on showroomStackRef because it wraps
+      // the sticky 760vh Vante 3D Ribbon track; any ancestor transform breaks position: sticky.
 
       // 4. Connecting Conduits Kinetic Pulse
       [conduit1Ref, conduit2Ref].forEach((ref) => {
@@ -337,12 +317,18 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
       ref={pageContainerRef}
       className="relative min-h-screen text-left selection:bg-[#fe1e34] selection:text-white"
     >
-      {/* 1. PERSISTENT VERTICAL TELEMETRY SPINE (Left Rail on Desktop) */}
+      {/* 1. PERSISTENT VERTICAL TELEMETRY SPINE (Left Rail on Desktop; fades out inside full-bleed Vante stage) */}
       <aside
         aria-label="Portfolio Exhibition Navigation Spine"
-        className="fixed left-6 top-1/2 -translate-y-1/2 z-40 hidden xl:flex flex-col items-center gap-6 pointer-events-none"
+        className={`fixed left-6 top-1/2 -translate-y-1/2 z-40 hidden xl:flex flex-col items-center gap-6 pointer-events-none transition-opacity duration-300 ${
+          isInsideRibbon ? 'opacity-0' : 'opacity-100'
+        }`}
       >
-        <div className="flex flex-col items-center gap-4 pointer-events-auto bg-[#0a0a0a]/80 backdrop-blur-md p-2.5 rounded-full border border-[#222]">
+        <div
+          className={`flex flex-col items-center gap-4 bg-[#0a0a0a]/80 backdrop-blur-md p-2.5 rounded-full border border-[#222] ${
+            isInsideRibbon ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
+        >
           {[
             { id: 'intro', label: '01', title: 'Studio Vision' },
             { id: 'showroom', label: '02', title: '3D Showroom' },
@@ -373,13 +359,18 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         </div>
       </aside>
 
-      {/* 2. SECTION 1: CINEMATIC HOOK & FLOATING 3D PROJECT FIELD (Orrin Kinetic Signature) */}
+      {/* 2. SECTION 1: KINETIC DISCIPLINE FAN, CENTERPIECE EXPANSION & MARQUEE */}
       <section ref={introSectionRef} className="relative w-full">
-        <CinematicOrrinRibbon
-          projects={CURATED_PROJECTS}
+        <PortfolioKineticShowcase
+          projects={publishedProjects}
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleFanSectorSelect}
           onSelectProject={onSelectProject}
-          onRequestClick={() => onRequestClick()}
-          onExploreWorkClick={() => scrollToSection('showroom')}
+          onExploreWorkClick={scrollToRibbonGallery}
+          onRequestClick={(type) => onRequestClick(type)}
+          isReady={isPageReady}
+          sectorMeta={categoryTiles}
+          sectorItems={publishedSectors}
         />
       </section>
 
@@ -395,151 +386,27 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
       {/* 3. SECTION 2: THE 3D SHOWROOM & MASTER ARCHIVE */}
       <section
         ref={showroomSectionRef}
-        className="max-w-7xl mx-auto px-6 sm:px-8 pt-10 sm:pt-14 space-y-8 scroll-mt-20"
+        className="max-w-7xl mx-auto px-6 sm:px-8 pt-4 sm:pt-6 space-y-8 scroll-mt-20"
       >
-        {/* Editorial Section Header */}
-        <div
-          ref={showroomHeaderRef}
-          className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-6 border-b border-[#262525]"
-        >
-          <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2.5 text-[10px] font-mono tracking-[0.25em] text-[#fe1e34] uppercase font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34]" />
-              <span>02 / CONTINUOUS PRODUCTION SHOWROOM</span>
-              <span aria-hidden="true" className="text-[#525252]">·</span>
-              <span className="text-[#b5b2b2]">PHYSICALLY TETHERED EXHIBITION</span>
-            </div>
-            <h2 className="font-display text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#fcfcfc] tracking-tight">
-              Selected Commissions & Archive<span className="text-[#fe1e34]">.</span>
-            </h2>
-            <p className="text-xs sm:text-sm text-[#b5b2b2] font-light leading-relaxed">
-              Explore {CURATED_PROJECTS.length} verified commercial commissions and creative artifacts across 9 disciplines through our continuous spatial stack and high-resolution case study archive.
-            </p>
-          </div>
-
-          {/* Real-time Studio Availability Ticker */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#121112] border border-[#262525] text-[10px] font-mono text-[#b5b2b2]">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Studio Capacity: <strong className="text-[#fcfcfc]">2 Q2 Commission Slots Open</strong></span>
-            </div>
-          </div>
-        </div>
-
-        {/* 1. SINGLE UNIFIED SECTOR TAXONOMY (9 Disciplines) */}
-        <div ref={categoryNavRef}>
-          <CategoryTileNav
-            categories={categoryTiles}
-            selectedCategory={selectedCategory}
-            onSelectCategory={handleCategorySelect}
-          />
-        </div>
-
-        {/* SEARCH BAR & VIEW MODE CONTROLS */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 p-3 rounded-[12px] bg-[#100f10] border border-[#222122]">
-          {/* Live Search Input */}
-          <div className="relative flex-1 flex items-center">
-            <Search className="absolute left-3.5 w-4 h-4 text-[#888] pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder={`Search ${CURATED_PROJECTS.length} projects by name, client, software, or specs...`}
-              className="w-full pl-10 pr-9 py-2.5 rounded-[8px] bg-[#171617] border border-[#262525] focus:border-[#fe1e34] text-xs font-mono text-[#fcfcfc] placeholder:text-[#525252] focus:outline-none transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => handleSearchChange('')}
-                className="absolute right-3 p-1 rounded-full text-[#888] hover:text-[#fff] transition-colors"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* View Mode Controls & Count Indicator */}
-          <div className="flex items-center justify-between sm:justify-end gap-3">
-            <div className="text-[10px] font-mono text-[#888] hidden md:block">
-              Showing <strong className="text-[#fcfcfc]">{Math.min(visibleCount, filteredProjects.length)}</strong> of <strong className="text-[#fe1e34]">{filteredProjects.length}</strong>
-            </div>
-
-            <div className="flex items-center gap-1 bg-[#171617] p-1 rounded-[8px] border border-[#262525]">
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playSelect();
-                  setViewMode('both');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[10px] font-mono transition-all ${
-                  viewMode === 'both'
-                    ? 'bg-[#fe1e34] text-white font-bold'
-                    : 'text-[#888] hover:text-white'
-                }`}
-                title="Dual 3D Stack + Grid View"
-              >
-                <Eye className="w-3 h-3" />
-                <span>Dual</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playSelect();
-                  setViewMode('3d');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[10px] font-mono transition-all ${
-                  viewMode === '3d'
-                    ? 'bg-[#fe1e34] text-white font-bold'
-                    : 'text-[#888] hover:text-white'
-                }`}
-                title="Interactive 3D Stack View"
-              >
-                <Layers className="w-3 h-3" />
-                <span>3D Stack</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playSelect();
-                  setViewMode('grid');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[10px] font-mono transition-all ${
-                  viewMode === 'grid'
-                    ? 'bg-[#fe1e34] text-white font-bold'
-                    : 'text-[#888] hover:text-white'
-                }`}
-                title="Full Catalog Grid"
-              >
-                <LayoutGrid className="w-3 h-3" />
-                <span>Catalog</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 2. SHOWROOM 3D VIEWPORT (When active in 3d or both view modes) */}
-        {(viewMode === '3d' || viewMode === 'both') && (
-          <div ref={showroomStackRef} className="pt-2 overflow-visible">
-            <div className="flex items-center justify-between pb-3 text-[10px] font-mono text-[#888] uppercase">
-              <span className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34] animate-ping" />
-                <span>Spatial 3D Physics Stack · Drag with momentum or scroll wheel</span>
-              </span>
-              <span className="text-[#fe1e34] font-semibold hidden sm:inline">
-                Click any 3D card for case study
-              </span>
-            </div>
-
-            <OpaqueProjectStack
+        {/* DYNAMIC SECTOR RIBBON WORKS GALLERY */}
+        {(viewMode === 'ribbon' || viewMode === 'both') && (
+          <div ref={showroomStackRef} className="pt-2 overflow-visible scroll-mt-24">
+            <SectorRibbonGallery
+              sectorId={selectedCategory}
+              sectorName={activeCategoryMeta.label}
+              sectorSubtitle={activeCategoryMeta.subtitle}
               projects={filteredProjects}
-              allProjects={CURATED_PROJECTS}
+              categories={categoryTiles}
+              triggerKey={ribbonTriggerKey}
+              onSelectCategory={handleCategorySelect}
               onSelectProject={onSelectProject}
-              onRequestClick={() => onRequestClick(selectedCategory !== 'all' ? selectedCategory : undefined)}
+              onRequestClick={() =>
+                onRequestClick(selectedCategory !== 'all' ? activeCategoryMeta.label : undefined)
+              }
               onResetFilters={() => {
                 setSelectedCategory('all');
                 setSearchQuery('');
+                setRibbonTriggerKey((k) => k + 1);
               }}
             />
           </div>

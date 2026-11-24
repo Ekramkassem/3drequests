@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RotateCw, Box, Activity } from 'lucide-react';
+import { createSafeWebGLRenderer } from '../utils/webglSupport.ts';
 
 interface SculptureCanvasProps {
   interactive?: boolean;
@@ -53,19 +54,19 @@ export const SculptureCanvas: React.FC<SculptureCanvasProps> = ({
     );
     camera.position.set(0, 0, 7.6);
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: true,
-        powerPreference: 'high-performance',
-      });
-    } catch {
+    const safeGl = createSafeWebGLRenderer({
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    if (!safeGl) {
+      setIsCanvasReady(true);
+      onReadyRef.current?.();
       return;
     }
+    const { renderer, isSoftwareGl } = safeGl;
 
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.35;
     container.appendChild(renderer.domElement);
@@ -384,7 +385,7 @@ export const SculptureCanvas: React.FC<SculptureCanvasProps> = ({
       ringMat.dispose();
       accentRedMat.dispose();
       Object.values(materials).forEach((m) => m.dispose());
-      renderer.dispose();
+      safeGl.dispose();
 
       if (container.contains(dom)) {
         container.removeChild(dom);

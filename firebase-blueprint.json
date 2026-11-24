@@ -1,0 +1,428 @@
+{
+  "entities": {
+    "PortfolioSector": {
+      "title": "PortfolioSector",
+      "description": "A live-managed portfolio discipline sector controlling fan cards, thumbnails, labels, and display order.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "URL-safe sector slug matching the document ID.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Display name shown in fan cards, category navigation, and ribbon headlines.",
+          "maxLength": 80
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Short technical descriptor shown below the sector title.",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional editorial overview of the discipline.",
+          "maxLength": 400
+        },
+        "thumbnail": {
+          "type": "string",
+          "description": "Asset path, HTTPS URL, or compressed data URL for the sector thumbnail.",
+          "maxLength": 260000
+        },
+        "iconKey": {
+          "type": "string",
+          "description": "Icon identifier for the discipline tile.",
+          "maxLength": 32
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display ordering index (0-999).",
+          "minimum": 0,
+          "maximum": 999
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether this sector is publicly visible on the live portfolio."
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Soft-delete marker for hiding built-in seeded sectors."
+        },
+        "preferredProjectId": {
+          "type": "string",
+          "description": "Optional spotlight project ID associated with this sector.",
+          "maxLength": 96
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the studio admin who last updated this sector.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "subtitle",
+        "thumbnail",
+        "iconKey",
+        "sortOrder",
+        "isPublished",
+        "isDeleted",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortfolioProject": {
+      "title": "PortfolioProject",
+      "description": "A live-managed studio portfolio project including imagery, metadata, deliverables, and technical specifications.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "URL-safe project identifier matching the document ID.",
+          "maxLength": 96,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Project display title.",
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "description": "Sector slug that owns this project.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "categoryLabel": {
+          "type": "string",
+          "description": "Display label of the owning sector.",
+          "maxLength": 80
+        },
+        "client": {
+          "type": "string",
+          "description": "Client or studio showcase name.",
+          "maxLength": 120
+        },
+        "year": {
+          "type": "string",
+          "description": "Production year.",
+          "maxLength": 16
+        },
+        "heroImage": {
+          "type": "string",
+          "description": "Primary hero render path, HTTPS URL, or compressed data URL.",
+          "maxLength": 260000
+        },
+        "galleryImages": {
+          "type": "array",
+          "description": "Ordered gallery image paths or URLs displayed in the WebGL showcase.",
+          "items": {
+            "type": "string",
+            "maxLength": 260000
+          },
+          "maxItems": 20
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short project subtitle/summary.",
+          "maxLength": 1000
+        },
+        "creativeRationale": {
+          "type": "string",
+          "description": "Detailed design rationale and production approach.",
+          "maxLength": 2000
+        },
+        "deliverables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 20
+        },
+        "materials": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 20
+        },
+        "dimensions": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "software": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 20
+        },
+        "technicalSpecs": {
+          "type": "object",
+          "properties": {
+            "polycount": { "type": "string", "maxLength": 120 },
+            "topologyType": { "type": "string", "maxLength": 120 },
+            "textureResolution": { "type": "string", "maxLength": 120 },
+            "engineCompatibility": { "type": "string", "maxLength": 120 }
+          },
+          "required": [
+            "polycount",
+            "topologyType",
+            "textureResolution",
+            "engineCompatibility"
+          ]
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "categoryLabel",
+        "client",
+        "year",
+        "heroImage",
+        "galleryImages",
+        "summary",
+        "creativeRationale",
+        "deliverables",
+        "materials",
+        "software",
+        "technicalSpecs",
+        "featured",
+        "isPublished",
+        "isDeleted",
+        "sortOrder",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized studio administrator record for Firestore RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt"]
+    },
+    "ClientRequest": {
+      "title": "ClientRequest",
+      "description": "Submitted client design brief or contact form entry queued for Gmail dispatch and studio triage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 96,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "referenceCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "source": {
+          "type": "string",
+          "enum": ["contact-form", "request-modal"]
+        },
+        "sectorId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "sectorLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "projectType": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "executionTier": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "addons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 20
+        },
+        "budgetRange": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "desiredTimeline": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "projectDescription": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "fileAttachmentName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "requiresNda": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "preferredChannel": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "emailed", "reviewed", "archived"]
+        },
+        "emailStatus": {
+          "type": "string",
+          "enum": ["pending", "sent", "failed"]
+        },
+        "emailedTo": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "gmailMessageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "emailError": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "referenceCode",
+        "source",
+        "sectorId",
+        "sectorLabel",
+        "projectType",
+        "budgetRange",
+        "desiredTimeline",
+        "projectDescription",
+        "requiresNda",
+        "name",
+        "email",
+        "status",
+        "emailStatus",
+        "emailedTo",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/portfolio_sectors/{sectorId}": {
+      "schema": {
+        "$ref": "#/entities/PortfolioSector"
+      },
+      "description": "Live portfolio discipline sectors (thumbnails, titles, subtitles, ordering, visibility)."
+    },
+    "/portfolio_projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/PortfolioProject"
+      },
+      "description": "Live portfolio projects with hero image, gallery frames, copy, and technical specs."
+    },
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized studio administrators with write access to CMS collections."
+    },
+    "/client_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/ClientRequest"
+      },
+      "description": "Incoming client contact briefs and commission requests queued for admin review and Gmail dispatch."
+    }
+  }
+}

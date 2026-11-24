@@ -1,0 +1,291 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: /portfolio_sectors/{sectorId}
+    // Collection: /portfolio_projects/{projectId}
+    // Collection: /admins/{uid}
+    // Collection: /client_requests/{requestId}
+    //   Fields: id, referenceCode, source, sectorId, sectorLabel, projectType,
+    //           executionTier (opt), addons (opt list<=20), budgetRange,
+    //           desiredTimeline, projectDescription, fileAttachmentName (opt),
+    //           requiresNda, name, email, company (opt), preferredChannel (opt),
+    //           status, emailStatus, emailedTo, gmailMessageId (opt),
+    //           emailError (opt), createdAt, updatedAt
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isAuthenticated() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'yosiffathy2020@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+        );
+    }
+
+    function isValidId(value, maxLen) {
+      return value is string
+        && value.size() >= 1
+        && value.size() <= maxLen
+        && value.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isStringBounded(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    function isValidEmail(value) {
+      return isStringBounded(value, 3, 160)
+        && value.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidImageRef(value) {
+      return value is string
+        && value.size() <= 260000
+        && (
+          value.size() == 0
+          || value.matches('^/.*')
+          || value.matches('^https://.*')
+          || value.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function isValidTechSpecs(specs) {
+      return specs is map
+        && specs.keys().hasOnly(['polycount', 'topologyType', 'textureResolution', 'engineCompatibility'])
+        && specs.keys().hasAll(['polycount', 'topologyType', 'textureResolution', 'engineCompatibility'])
+        && isStringBounded(specs.polycount, 0, 120)
+        && isStringBounded(specs.topologyType, 0, 120)
+        && isStringBounded(specs.textureResolution, 0, 120)
+        && isStringBounded(specs.engineCompatibility, 0, 120);
+    }
+
+    function isValidSectorData(data, sectorId) {
+      return data.keys().hasOnly([
+          'id', 'label', 'subtitle', 'description', 'thumbnail', 'iconKey',
+          'sortOrder', 'isPublished', 'isDeleted', 'preferredProjectId',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'id', 'label', 'subtitle', 'thumbnail', 'iconKey',
+          'sortOrder', 'isPublished', 'isDeleted', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(sectorId, 64)
+        && data.id == sectorId
+        && isStringBounded(data.label, 1, 80)
+        && isStringBounded(data.subtitle, 0, 120)
+        && (!('description' in data) || isStringBounded(data.description, 0, 400))
+        && isValidImageRef(data.thumbnail)
+        && isStringBounded(data.iconKey, 1, 32)
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.isPublished is bool
+        && data.isDeleted is bool
+        && (!('preferredProjectId' in data) || isStringBounded(data.preferredProjectId, 0, 96))
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidProjectData(data, projectId) {
+      return data.keys().hasOnly([
+          'id', 'title', 'category', 'categoryLabel', 'client', 'year',
+          'heroImage', 'galleryImages', 'summary', 'creativeRationale',
+          'deliverables', 'materials', 'dimensions', 'software',
+          'technicalSpecs', 'featured', 'isPublished', 'isDeleted',
+          'sortOrder', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'id', 'title', 'category', 'categoryLabel', 'client', 'year',
+          'heroImage', 'galleryImages', 'summary', 'creativeRationale',
+          'deliverables', 'materials', 'software', 'technicalSpecs',
+          'featured', 'isPublished', 'isDeleted', 'sortOrder',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(projectId, 96)
+        && data.id == projectId
+        && isStringBounded(data.title, 1, 140)
+        && isValidId(data.category, 64)
+        && isStringBounded(data.categoryLabel, 1, 80)
+        && isStringBounded(data.client, 0, 120)
+        && isStringBounded(data.year, 0, 16)
+        && isValidImageRef(data.heroImage)
+        && data.galleryImages is list && data.galleryImages.size() <= 20
+        && isStringBounded(data.summary, 0, 1000)
+        && isStringBounded(data.creativeRationale, 0, 2000)
+        && data.deliverables is list && data.deliverables.size() <= 20
+        && data.materials is list && data.materials.size() <= 20
+        && (!('dimensions' in data) || isStringBounded(data.dimensions, 0, 120))
+        && data.software is list && data.software.size() <= 20
+        && isValidTechSpecs(data.technicalSpecs)
+        && data.featured is bool
+        && data.isPublished is bool
+        && data.isDeleted is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 9999
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidAdminData(data, uid) {
+      return data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && isValidId(uid, 128)
+        && data.uid == uid
+        && isStringBounded(data.email, 3, 160)
+        && isStringBounded(data.displayName, 1, 120)
+        && data.role == 'admin';
+    }
+
+    function isValidClientRequestData(data, requestId) {
+      return data.keys().hasOnly([
+          'id', 'referenceCode', 'source', 'sectorId', 'sectorLabel',
+          'projectType', 'executionTier', 'addons', 'budgetRange',
+          'desiredTimeline', 'projectDescription', 'fileAttachmentName',
+          'requiresNda', 'name', 'email', 'company', 'preferredChannel',
+          'status', 'emailStatus', 'emailedTo', 'gmailMessageId',
+          'emailError', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'id', 'referenceCode', 'source', 'sectorId', 'sectorLabel',
+          'projectType', 'budgetRange', 'desiredTimeline',
+          'projectDescription', 'requiresNda', 'name', 'email',
+          'status', 'emailStatus', 'emailedTo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(requestId, 96)
+        && data.id == requestId
+        && isStringBounded(data.referenceCode, 3, 32)
+        && data.source in ['contact-form', 'request-modal']
+        && isValidId(data.sectorId, 64)
+        && isStringBounded(data.sectorLabel, 1, 80)
+        && isStringBounded(data.projectType, 1, 120)
+        && (!('executionTier' in data) || isStringBounded(data.executionTier, 0, 80))
+        && (!('addons' in data) || (
+          data.addons is list
+          && data.addons.size() <= 20
+          && (data.addons.size() == 0 || isStringBounded(data.addons[0], 1, 120))
+        ))
+        && isStringBounded(data.budgetRange, 1, 120)
+        && isStringBounded(data.desiredTimeline, 1, 120)
+        && isStringBounded(data.projectDescription, 15, 4000)
+        && (!('fileAttachmentName' in data) || isStringBounded(data.fileAttachmentName, 0, 240))
+        && data.requiresNda is bool
+        && isStringBounded(data.name, 2, 120)
+        && isValidEmail(data.email)
+        && (!('company' in data) || isStringBounded(data.company, 0, 160))
+        && (!('preferredChannel' in data) || isStringBounded(data.preferredChannel, 0, 180))
+        && data.status in ['new', 'emailed', 'reviewed', 'archived']
+        && data.emailStatus in ['pending', 'sent', 'failed']
+        && isValidEmail(data.emailedTo)
+        && (!('gmailMessageId' in data) || isStringBounded(data.gmailMessageId, 0, 128))
+        && (!('emailError' in data) || isStringBounded(data.emailError, 0, 400));
+    }
+
+    // Portfolio Sectors Collection
+    match /portfolio_sectors/{sectorId} {
+      allow get, list: if resource.data.isPublished == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidSectorData(request.resource.data, sectorId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidSectorData(request.resource.data, sectorId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'label', 'subtitle', 'description', 'thumbnail', 'iconKey',
+          'sortOrder', 'isPublished', 'isDeleted', 'preferredProjectId',
+          'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // Portfolio Projects Collection
+    match /portfolio_projects/{projectId} {
+      allow get, list: if resource.data.isPublished == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidProjectData(request.resource.data, projectId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidProjectData(request.resource.data, projectId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'category', 'categoryLabel', 'client', 'year',
+          'heroImage', 'galleryImages', 'summary', 'creativeRationale',
+          'deliverables', 'materials', 'dimensions', 'software',
+          'technicalSpecs', 'featured', 'isPublished', 'isDeleted',
+          'sortOrder', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // Studio Admins Collection (Strictly Admin-Only Read/Write)
+    match /admins/{uid} {
+      allow get: if isAdmin() || (isVerifiedUser() && request.auth.uid == uid);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidAdminData(request.resource.data, uid)
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidAdminData(request.resource.data, uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'displayName', 'role'])
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if isAdmin();
+    }
+
+    // Client Requests Intake Collection (Public append-only create; strict admin-only PII read/update/delete)
+    match /client_requests/{requestId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidClientRequestData(request.resource.data, requestId)
+        && request.resource.data.status in ['new', 'emailed']
+        && request.resource.data.emailStatus in ['pending', 'sent']
+        && (
+          request.resource.data.emailStatus == 'sent'
+          || !('gmailMessageId' in request.resource.data)
+        )
+        && !('emailError' in request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidClientRequestData(request.resource.data, requestId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'emailStatus', 'gmailMessageId', 'emailedTo', 'emailError', 'updatedAt'
+        ])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // Default Catch-All Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { PageType, ProjectItem } from '../../types.ts';
+import { PageType, PortfolioCategory, ProjectItem } from '../../types.ts';
 import { ArrowUpRight, ArrowDown, ShieldCheck, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { motion, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
 import { PrecisionManifestoSection } from '../PrecisionManifestoSection.tsx';
@@ -8,6 +8,7 @@ import { EmblematicaIntegratedSections } from '../EmblematicaIntegratedSections.
 
 interface HomePageProps {
   onNavigate: (page: PageType) => void;
+  onOpenPortfolioSector?: (sectorId: PortfolioCategory) => void;
   onRequestClick: (preselectedType?: string, preselectedBudget?: string) => void;
   onSelectProject: (project: ProjectItem) => void;
   on3dReady?: () => void;
@@ -26,6 +27,7 @@ const MARQUEE_ITEMS = [
 
 export const HomePage: React.FC<HomePageProps> = ({
   onNavigate,
+  onOpenPortfolioSector,
   onRequestClick,
   on3dReady,
 }) => {
@@ -291,6 +293,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* ---------------- EMBLEMATICA INTEGRATED SHOWCASE SECTIONS (20% OPACITY BG) ---------------- */}
       <EmblematicaIntegratedSections
         onNavigate={onNavigate}
+        onOpenPortfolioSector={onOpenPortfolioSector}
         onRequestClick={onRequestClick}
       />
 

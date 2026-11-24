@@ -3,15 +3,29 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 const TOTAL_FRAMES = 190;
 const FRAME_PREFIX = '/assets/video_frames/frame_';
 
-export const ScrollVideoBackground: React.FC = () => {
+interface ScrollVideoBackgroundProps {
+  autoPlayPingPong?: boolean;
+  cycleDurationSec?: number;
+}
+
+export const ScrollVideoBackground: React.FC<ScrollVideoBackgroundProps> = ({
+  autoPlayPingPong = false,
+  cycleDurationSec = 20,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<(HTMLImageElement | null)[]>(new Array(TOTAL_FRAMES).fill(null));
   const loadedFlagsRef = useRef<boolean[]>(new Array(TOTAL_FRAMES).fill(false));
 
   const currentFrameRef = useRef<number>(1);
   const targetFrameRef = useRef<number>(1);
+  const lastRenderedFrameRef = useRef<number>(-1);
   const rafIdRef = useRef<number | null>(null);
   const isRenderingRef = useRef<boolean>(false);
+
+  const autoPlayRef = useRef<boolean>(autoPlayPingPong);
+  const cycleDurationRef = useRef<number>(cycleDurationSec);
+  const pingPongDirRef = useRef<1 | -1>(1);
+  const lastTickRef = useRef<number | null>(null);
 
   const [isFirstFrameLoaded, setIsFirstFrameLoaded] = useState<boolean>(false);
   const [veilOpacity, setVeilOpacity] = useState<number>(0.10);
@@ -68,6 +82,7 @@ export const ScrollVideoBackground: React.FC = () => {
 
     ctx.clearRect(0, 0, cw, ch);
     ctx.drawImage(img, nx, ny, nw, nh);
+    lastRenderedFrameRef.current = frameNumber;
   }, []);
 
   // Resize canvas to full viewport with device pixel ratio
@@ -87,6 +102,8 @@ export const ScrollVideoBackground: React.FC = () => {
 
   // Compute exact frame equally divided from top (frame 1) to bottom (frame 190)
   const calculateFrameFromScroll = useCallback(() => {
+    if (autoPlayRef.current) return;
+
     const scrollY = window.scrollY || document.documentElement.scrollTop;
     const maxScroll = Math.max(
       document.documentElement.scrollHeight - window.innerHeight,
@@ -115,6 +132,20 @@ export const ScrollVideoBackground: React.FC = () => {
       currentFrameRef.current = exactFrame;
     }
   }, [renderFrame]);
+
+  // Sync ping-pong autoplay state & smoothly lift dimming veil when open
+  useEffect(() => {
+    autoPlayRef.current = autoPlayPingPong;
+    cycleDurationRef.current = Math.max(4, cycleDurationSec);
+    lastTickRef.current = null;
+
+    if (autoPlayPingPong) {
+      pingPongDirRef.current = currentFrameRef.current >= TOTAL_FRAMES - 1 ? -1 : 1;
+      setVeilOpacity(0.06);
+    } else {
+      calculateFrameFromScroll();
+    }
+  }, [autoPlayPingPong, cycleDurationSec, calculateFrameFromScroll]);
 
   // Preload images progressively
   useEffect(() => {
@@ -164,23 +195,58 @@ export const ScrollVideoBackground: React.FC = () => {
     loadBatch(1, 40);
   }, [resizeCanvas, calculateFrameFromScroll]);
 
-  // High-performance animation loop for ultra-smooth sub-frame gliding
+  // High-performance animation loop for scroll tracking & 20s ping-pong autoplay
   useEffect(() => {
     isRenderingRef.current = true;
 
-    const loop = () => {
-      const current = currentFrameRef.current;
-      const target = targetFrameRef.current;
-      const diff = target - current;
+    const loop = (now: number) => {
+      if (autoPlayRef.current) {
+        // Smooth ping-pong video playback: 1 -> 190 in 20s, then 190 -> 1 in 20s
+        if (lastTickRef.current === null) {
+          lastTickRef.current = now;
+        }
+        const dt = Math.min((now - lastTickRef.current) / 1000, 0.1);
+        lastTickRef.current = now;
 
-      if (Math.abs(diff) > 0.08) {
-        // High responsive LERP factor (0.35) for instant, fluid tracking
-        const next = current + diff * 0.35;
+        const framesPerSecond = (TOTAL_FRAMES - 1) / cycleDurationRef.current;
+        let next = currentFrameRef.current + pingPongDirRef.current * framesPerSecond * dt;
+
+        if (next >= TOTAL_FRAMES) {
+          next = TOTAL_FRAMES - (next - TOTAL_FRAMES);
+          pingPongDirRef.current = -1;
+        } else if (next <= 1) {
+          next = 1 + (1 - next);
+          pingPongDirRef.current = 1;
+        }
+
+        next = Math.min(Math.max(next, 1), TOTAL_FRAMES);
         currentFrameRef.current = next;
-        renderFrame(Math.round(next));
-      } else if (current !== target) {
-        currentFrameRef.current = target;
-        renderFrame(target);
+        targetFrameRef.current = next;
+
+        const rounded = Math.round(next);
+        if (rounded !== lastRenderedFrameRef.current) {
+          renderFrame(rounded);
+        }
+      } else {
+        lastTickRef.current = null;
+        const current = currentFrameRef.current;
+        const target = targetFrameRef.current;
+        const diff = target - current;
+
+        if (Math.abs(diff) > 0.08) {
+          // High responsive LERP factor (0.35) for instant, fluid tracking
+          const next = current + diff * 0.35;
+          currentFrameRef.current = next;
+          const rounded = Math.round(next);
+          if (rounded !== lastRenderedFrameRef.current) {
+            renderFrame(rounded);
+          }
+        } else if (current !== target) {
+          currentFrameRef.current = target;
+          if (target !== lastRenderedFrameRef.current) {
+            renderFrame(target);
+          }
+        }
       }
 
       rafIdRef.current = requestAnimationFrame(loop);

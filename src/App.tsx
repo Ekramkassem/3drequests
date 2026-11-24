@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { PageType, ProjectItem } from './types.ts';
+import { PageType, PortfolioCategory, ProjectItem } from './types.ts';
 import { Header } from './components/Header.tsx';
 import { Footer } from './components/Footer.tsx';
 import { HomePage } from './components/pages/HomePage.tsx';
@@ -7,39 +7,81 @@ import { ServicesPage } from './components/pages/ServicesPage.tsx';
 import { PortfolioPage } from './components/pages/PortfolioPage.tsx';
 import { AboutPage } from './components/pages/AboutPage.tsx';
 import { ContactPage } from './components/pages/ContactPage.tsx';
+import { CrmDashboardPage } from './components/pages/CrmDashboardPage.tsx';
 import { ProjectDetailModal } from './components/ProjectDetailModal.tsx';
 import { DesignRequestModal } from './components/DesignRequestModal.tsx';
 import { StudioSplashScreen } from './components/StudioSplashScreen.tsx';
 import { ScrollVideoBackground } from './components/ScrollVideoBackground.tsx';
 import { MagneticCursor } from './components/ui/MagneticCursor.tsx';
-import { CURATED_PROJECTS } from './data/studioData.ts';
+import {
+  FirebaseErrorBoundary,
+  PortfolioCmsProvider,
+  usePortfolioCms,
+} from './context/PortfolioCmsContext.tsx';
 import { motion, AnimatePresence } from 'framer-motion';
+
+function resolvePageFromHash(raw: string): PageType | null {
+  const cleaned = raw.replace('#', '').split('?')[0].toLowerCase();
+  if (cleaned === 'cms') return 'crm';
+  if (['home', 'services', 'portfolio', 'about', 'contact', 'crm'].includes(cleaned)) {
+    return cleaned as PageType;
+  }
+  return null;
+}
 
 function resolveInitialPage(): PageType {
   if (typeof window === 'undefined') return 'home';
-  const hash = window.location.hash.replace('#', '').toLowerCase() as PageType;
-  if (['home', 'services', 'portfolio', 'about', 'contact'].includes(hash)) {
-    return hash;
-  }
-  return 'home';
+  return resolvePageFromHash(window.location.hash) || 'home';
 }
 
-export default function App() {
+function resolveSectorFromHash(raw: string): PortfolioCategory | null {
+  const queryIdx = raw.indexOf('?');
+  if (queryIdx === -1) return null;
+  const params = new URLSearchParams(raw.slice(queryIdx + 1));
+  const sector = params.get('sector')?.trim();
+  return sector ? (sector as PortfolioCategory) : null;
+}
+
+function shouldSkipSplash(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.search.includes('autostart=1') ||
+    window.location.hash.includes('autostart=1')
+  );
+}
+
+function StudioAppShell() {
+  const { publishedProjects } = usePortfolioCms();
   const [currentPage, setCurrentPage] = useState<PageType>(resolveInitialPage);
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [isBriefingOpen, setIsBriefingOpen] = useState<boolean>(false);
   const [briefingType, setBriefingType] = useState<string | undefined>(undefined);
   const [briefingBudget, setBriefingBudget] = useState<string | undefined>(undefined);
-  // Always show preloader on site load for 3 seconds to let all assets and 3D frames initialize
-  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [showSplash, setShowSplash] = useState<boolean>(
+    () => !shouldSkipSplash() && resolveInitialPage() !== 'portfolio'
+  );
   const [is3dReady, setIs3dReady] = useState<boolean>(false);
+  const [portfolioTargetSector, setPortfolioTargetSector] = useState<PortfolioCategory | null>(() =>
+    typeof window !== 'undefined' ? resolveSectorFromHash(window.location.hash) : null
+  );
+  const [portfolioSectorJumpKey, setPortfolioSectorJumpKey] = useState<number>(() =>
+    typeof window !== 'undefined' && resolveSectorFromHash(window.location.hash) ? 1 : 0
+  );
 
-  // Synchronize hash in URL for pleasant bookmarking and browser navigation
+  // Synchronize hash in URL for bookmarking and browser navigation
   useEffect(() => {
     const handleHashChange = () => {
-      const hash = window.location.hash.replace('#', '').toLowerCase() as PageType;
-      if (['home', 'services', 'portfolio', 'about', 'contact'].includes(hash)) {
-        setCurrentPage(hash);
+      const next = resolvePageFromHash(window.location.hash);
+      if (next) {
+        setCurrentPage(next);
+        if (next === 'portfolio') {
+          setShowSplash(false);
+          const hashSector = resolveSectorFromHash(window.location.hash);
+          if (hashSector) {
+            setPortfolioTargetSector(hashSector);
+            setPortfolioSectorJumpKey((k) => k + 1);
+          }
+        }
       }
     };
 
@@ -51,8 +93,20 @@ export default function App() {
 
   const handleNavigate = (page: PageType) => {
     setCurrentPage(page);
+    if (page === 'portfolio') {
+      setShowSplash(false);
+      setPortfolioTargetSector(null);
+    }
     window.location.hash = page;
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenPortfolioSector = (sectorId: PortfolioCategory) => {
+    setShowSplash(false);
+    setPortfolioTargetSector(sectorId);
+    setPortfolioSectorJumpKey((k) => k + 1);
+    setCurrentPage('portfolio');
+    window.location.hash = `portfolio?sector=${encodeURIComponent(sectorId)}`;
   };
 
   const handleOpenBriefing = (type?: string, budget?: string) => {
@@ -68,7 +122,7 @@ export default function App() {
   const handleCommissionProject = (project: ProjectItem) => {
     setSelectedProject(null);
     setBriefingType(project.categoryLabel);
-    setBriefingBudget('$750 – Studio Benchmark');
+    setBriefingBudget(undefined);
     setIsBriefingOpen(true);
   };
 
@@ -86,11 +140,11 @@ export default function App() {
       {/* Global High-End Magnetic Cursor Follower */}
       <MagneticCursor />
 
-      {/* Fixed Scroll-Scrubbed 3D Video Background */}
-      <ScrollVideoBackground />
+      {/* Fixed Scroll-Scrubbed 3D Video Background (20s ping-pong loop when request form is open) */}
+      <ScrollVideoBackground autoPlayPingPong={isBriefingOpen} cycleDurationSec={20} />
 
-      {/* Minimal Brand-Aligned 3D Studio Entry Splash Transition */}
-      {showSplash && (
+      {/* Minimal Brand-Aligned 3D Studio Entry Splash Transition (excluded from Portfolio page) */}
+      {showSplash && currentPage !== 'portfolio' && (
         <StudioSplashScreen
           onComplete={handleSplashComplete}
           is3dReady={is3dReady}
@@ -121,6 +175,7 @@ export default function App() {
             {currentPage === 'home' && (
               <HomePage
                 onNavigate={handleNavigate}
+                onOpenPortfolioSector={handleOpenPortfolioSector}
                 onRequestClick={handleOpenBriefing}
                 onSelectProject={handleSelectProject}
                 on3dReady={() => setIs3dReady(true)}
@@ -139,6 +194,9 @@ export default function App() {
                 onNavigate={handleNavigate}
                 onSelectProject={handleSelectProject}
                 onRequestClick={handleOpenBriefing}
+                isPageReady={true}
+                initialSector={portfolioTargetSector}
+                sectorJumpKey={portfolioSectorJumpKey}
               />
             )}
 
@@ -155,6 +213,13 @@ export default function App() {
                 onRequestClick={handleOpenBriefing}
               />
             )}
+
+            {currentPage === 'crm' && (
+              <CrmDashboardPage
+                onNavigate={handleNavigate}
+                onPreviewProject={handleSelectProject}
+              />
+            )}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -169,10 +234,10 @@ export default function App() {
         }}
       />
 
-      {/* Dedicated Project Detail Case Study Modal */}
+      {/* Dedicated Full-Bleed WebGL Project Showcase Modal */}
       <ProjectDetailModal
         project={selectedProject}
-        allProjects={CURATED_PROJECTS}
+        allProjects={publishedProjects}
         onClose={() => setSelectedProject(null)}
         onSelectProject={handleSelectProject}
         onRequestCommission={handleCommissionProject}
@@ -186,5 +251,15 @@ export default function App() {
         preselectedBudget={briefingBudget}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <FirebaseErrorBoundary>
+      <PortfolioCmsProvider>
+        <StudioAppShell />
+      </PortfolioCmsProvider>
+    </FirebaseErrorBoundary>
   );
 }

@@ -1,6 +1,6 @@
-export type PageType = 'home' | 'services' | 'portfolio' | 'about' | 'contact';
+export type PageType = 'home' | 'services' | 'portfolio' | 'about' | 'contact' | 'crm';
 
-export type PortfolioCategory =
+export type BuiltInPortfolioCategory =
   | 'all'
   | 'product'
   | 'character'
@@ -10,6 +10,35 @@ export type PortfolioCategory =
   | 'animation'
   | 'architecture'
   | 'experimental';
+
+// Widened to string so newly created CMS sectors work seamlessly across every gallery & filter
+export type PortfolioCategory = BuiltInPortfolioCategory | (string & {});
+
+export type SectorIconKey =
+  | 'sparkles'
+  | 'cpu'
+  | 'flame'
+  | 'disc'
+  | 'gamepad'
+  | 'box'
+  | 'shapes'
+  | 'building'
+  | 'layers';
+
+export interface PortfolioSectorItem {
+  id: string;
+  label: string;
+  subtitle: string;
+  description?: string;
+  thumbnail: string;
+  iconKey: SectorIconKey;
+  sortOrder: number;
+  isPublished: boolean;
+  isDeleted?: boolean;
+  preferredProjectId?: string;
+  isCustom?: boolean;
+  isOverridden?: boolean;
+}
 
 export interface ProjectItem {
   id: string;
@@ -33,6 +62,11 @@ export interface ProjectItem {
     engineCompatibility: string;
   };
   featured?: boolean;
+  isPublished?: boolean;
+  isDeleted?: boolean;
+  sortOrder?: number;
+  isCustom?: boolean;
+  isOverridden?: boolean;
 }
 
 export interface CreativeCapability {
@@ -79,6 +113,8 @@ export interface TestimonialItem {
 
 export interface DesignRequestForm {
   projectType: string;
+  sectorId?: string;
+  sectorLabel?: string;
   projectDescription: string;
   referenceLinks: string;
   desiredOutcome: string;
@@ -91,6 +127,36 @@ export interface DesignRequestForm {
   preferredChannel?: string;
   company: string;
   requiresNda: boolean;
+}
+
+export type ClientRequestSource = 'contact-form' | 'request-modal';
+export type ClientRequestStatus = 'new' | 'emailed' | 'reviewed' | 'archived';
+export type ClientRequestEmailStatus = 'pending' | 'sent' | 'failed';
+
+export interface ClientRequestRecord {
+  id: string;
+  referenceCode: string;
+  source: ClientRequestSource;
+  sectorId: string;
+  sectorLabel: string;
+  projectType: string;
+  executionTier?: string;
+  addons?: string[];
+  budgetRange: string;
+  desiredTimeline: string;
+  projectDescription: string;
+  fileAttachmentName?: string;
+  requiresNda: boolean;
+  name: string;
+  email: string;
+  company?: string;
+  preferredChannel?: string;
+  status: ClientRequestStatus;
+  emailStatus: ClientRequestEmailStatus;
+  emailedTo: string;
+  gmailMessageId?: string;
+  emailError?: string;
+  createdAtMs: number;
 }
 
 export interface ValidationResult {

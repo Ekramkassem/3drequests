@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
-import { PageType, DesignRequestForm, ValidationResult } from '../../types.ts';
+import React, { useEffect, useState } from 'react';
+import {
+  ClientRequestRecord,
+  DesignRequestForm,
+  PageType,
+  ValidationResult,
+} from '../../types.ts';
 import { validateDesignRequest } from '../../utils/calculator.ts';
 import { FAQS } from '../../data/studioData.ts';
+import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
 import {
   ChevronDown,
   ChevronUp,
@@ -14,7 +20,7 @@ import {
   Lock,
   Upload,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 
 interface ContactPageProps {
   onNavigate: (page: PageType) => void;
@@ -22,14 +28,26 @@ interface ContactPageProps {
 }
 
 export const ContactPage: React.FC<ContactPageProps> = ({
-  onNavigate,
   onRequestClick,
 }) => {
+  const {
+    publishedSectors,
+    defaultRecipientEmail,
+    submitClientRequest,
+  } = usePortfolioCms();
+
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+
+  const defaultSector = publishedSectors[0] || {
+    id: 'product',
+    label: 'Product Design',
+  };
 
   // Creative Briefing Form State
   const [formData, setFormData] = useState<DesignRequestForm>({
-    projectType: 'Product Design',
+    projectType: defaultSector.label,
+    sectorId: defaultSector.id,
+    sectorLabel: defaultSector.label,
     projectDescription: '',
     referenceLinks: '',
     desiredOutcome: 'Production-ready 3D master CAD and key visuals',
@@ -43,17 +61,74 @@ export const ContactPage: React.FC<ContactPageProps> = ({
     requiresNda: true,
   });
 
+  useEffect(() => {
+    if (publishedSectors.length === 0) return;
+    setFormData((prev) => {
+      if (prev.sectorId && publishedSectors.some((s) => s.id === prev.sectorId)) {
+        return prev;
+      }
+      const first = publishedSectors[0];
+      return {
+        ...prev,
+        sectorId: first.id,
+        sectorLabel: first.label,
+        projectType: first.label,
+      };
+    });
+  }, [publishedSectors]);
+
   const [validation, setValidation] = useState<ValidationResult>({ isValid: true, errors: {} });
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
   const [refCode, setRefCode] = useState<string>('');
+  const [submittedRecord, setSubmittedRecord] = useState<ClientRequestRecord | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSectorChange = (sectorId: string) => {
+    const matched = publishedSectors.find((s) => s.id === sectorId);
+    setFormData((prev) => ({
+      ...prev,
+      sectorId,
+      sectorLabel: matched?.label || sectorId,
+      projectType: matched?.label || prev.projectType,
+    }));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const v = validateDesignRequest(formData);
     setValidation(v);
     if (!v.isValid) return;
 
-    setRefCode(`REQ-${Math.floor(100000 + Math.random() * 900000)}`);
+    const generatedRef = `REQ-${Math.floor(100000 + Math.random() * 900000)}`;
+    setIsSubmitting(true);
+
+    const matchedSector = publishedSectors.find(
+      (s) => s.id === formData.sectorId || s.label === formData.projectType
+    );
+
+    const result = await submitClientRequest({
+      referenceCode: generatedRef,
+      source: 'contact-form',
+      sectorId: matchedSector?.id || formData.sectorId || 'product',
+      sectorLabel: matchedSector?.label || formData.sectorLabel || formData.projectType,
+      projectType: formData.projectType,
+      budgetRange: formData.budgetRange,
+      desiredTimeline: formData.desiredTimeline,
+      projectDescription: formData.projectDescription,
+      fileAttachmentName: formData.fileAttachmentName,
+      requiresNda: formData.requiresNda,
+      name: formData.name,
+      email: formData.email,
+      company: formData.company,
+      preferredChannel: formData.preferredChannel,
+      recipientEmail: defaultRecipientEmail,
+    });
+
+    setIsSubmitting(false);
+    setRefCode(generatedRef);
+    if (result.record) {
+      setSubmittedRecord(result.record);
+    }
     setIsSuccess(true);
   };
 
@@ -93,29 +168,65 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
           {/* Left Column: Dedicated Creative Briefing Tool */}
           <div className="lg:col-span-7 bg-[#171617] p-6 sm:p-10 rounded-[14.4px] border border-[#262525] shadow-svz-inset">
-            {isSuccess ? (
-              <div className="py-12 text-center space-y-6">
-                <div className="w-16 h-16 rounded-[8px] bg-[#171617] border border-[#fe1e34] flex items-center justify-center mx-auto text-[#fe1e34] shadow-svz-inset">
-                  <CheckCircle2 className="w-8 h-8 text-[#fe1e34]" />
+            {isSuccess && submittedRecord ? (
+              <div className="py-6 space-y-6">
+                <div className="text-center space-y-4">
+                  <div className="w-16 h-16 rounded-[8px] bg-[#171617] border border-[#fe1e34] flex items-center justify-center mx-auto text-[#fe1e34] shadow-svz-inset">
+                    <CheckCircle2 className="w-8 h-8 text-[#fe1e34]" />
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#fe1e34]">
+                      Brief Transmitted · Ref #{refCode}
+                    </span>
+                    <h3 className="font-display text-2xl sm:text-3xl font-extrabold text-[#fcfcfc]">
+                      Creative Brief Received
+                    </h3>
+                    <p className="text-sm text-[#b5b2b2] max-w-md mx-auto leading-relaxed font-light">
+                      Thank you, {submittedRecord.name}. Your brief for{' '}
+                      <span className="text-[#fcfcfc] font-semibold">
+                        {submittedRecord.sectorLabel}
+                      </span>{' '}
+                      has been logged for review. We reply to{' '}
+                      <span className="text-[#fcfcfc] font-semibold">{submittedRecord.email}</span>{' '}
+                      within 12 business hours.
+                    </p>
+                  </div>
                 </div>
 
-                <div className="space-y-2">
-                  <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#fe1e34]">
-                    Brief Transmitted · Ref #{refCode}
-                  </span>
-                  <h3 className="font-display text-2xl sm:text-3xl font-extrabold text-[#fcfcfc]">
-                    Creative Brief Received
-                  </h3>
-                  <p className="text-sm text-[#b5b2b2] max-w-md mx-auto leading-relaxed font-light">
-                    Thank you, {formData.name}. Our principal 3D director will review your submission and reply to{' '}
-                    <span className="text-[#fcfcfc] font-semibold">{formData.email}</span> within 12 business hours.
-                  </p>
+                {/* Formatted Brief Summary Card */}
+                <div className="rounded-[12px] bg-[#0c0b0d] border border-[#282628] p-4 space-y-2.5 text-xs font-mono">
+                  <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.16em] text-[#fe1e34] pb-2 border-b border-[#1f1e20]">
+                    <span>Formatted Request Summary</span>
+                    <span>{submittedRecord.referenceCode}</span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#8e8d8d]">Chosen Sector:</span>
+                    <span className="text-[#fcfcfc] font-semibold text-right">
+                      {submittedRecord.sectorLabel}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#8e8d8d]">Estimated Budget:</span>
+                    <span className="text-[#fe1e34] font-semibold text-right">
+                      {submittedRecord.budgetRange}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#8e8d8d]">Target Timeline:</span>
+                    <span className="text-[#d4d2d2] text-right">
+                      {submittedRecord.desiredTimeline}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="pt-2">
+                <div className="pt-2 text-center">
                   <button
                     type="button"
-                    onClick={() => setIsSuccess(false)}
+                    onClick={() => {
+                      setIsSuccess(false);
+                      setSubmittedRecord(null);
+                    }}
                     className="px-8 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] rounded-[8px] border border-[#d4d2d2]/40 hover:border-[#fe1e34] bg-[#080808] hover:bg-[#121212] transition-colors shadow-svz-inset"
                   >
                     Submit Another Brief
@@ -129,36 +240,42 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                     Project Creative Brief
                   </h3>
                   <p className="text-xs text-[#b5b2b2] mt-1 font-light">
-                    Provide the key parameters for your custom 3D commission.
+                    Choose your target portfolio sector and share the key parameters for your 3D commission.
                   </p>
                 </div>
 
-                {/* Project Type & Budget Range */}
+                {/* Choose Sector & Budget Range */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
-                      Discipline *
+                    <label
+                      htmlFor="contact-choose-sector"
+                      className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                    >
+                      Choose Sector *
                     </label>
                     <select
-                      value={formData.projectType}
-                      onChange={(e) => setFormData({ ...formData, projectType: e.target.value })}
+                      id="contact-choose-sector"
+                      value={formData.sectorId || ''}
+                      onChange={(e) => handleSectorChange(e.target.value)}
                       className="w-full px-4 py-3 rounded-[8px] bg-[#080808] border border-[#262525] text-sm text-[#fcfcfc] focus:outline-none focus:border-[#fe1e34] shadow-svz-inset"
                     >
-                      <option value="Product Design">Product Design & Visualization</option>
-                      <option value="Character Design">Character Design & Sculpting</option>
-                      <option value="3D Modeling">3D Modeling & Digital Assets</option>
-                      <option value="3D Printing">3D Printing & Prototyping</option>
-                      <option value="Animation">Animation & Motion Design</option>
-                      <option value="Architectural Visualization">Architectural Visualization</option>
-                      <option value="Custom 3D Project">Custom 3D Project</option>
+                      {publishedSectors.map((sector) => (
+                        <option key={sector.id} value={sector.id}>
+                          {sector.label} — {sector.subtitle}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
+                    <label
+                      htmlFor="contact-budget-range"
+                      className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                    >
                       Estimated Budget *
                     </label>
                     <select
+                      id="contact-budget-range"
                       value={formData.budgetRange}
                       onChange={(e) => setFormData({ ...formData, budgetRange: e.target.value })}
                       className="w-full px-4 py-3 rounded-[8px] bg-[#080808] border border-[#262525] text-sm text-[#fcfcfc] focus:outline-none focus:border-[#fe1e34] shadow-svz-inset"
@@ -174,10 +291,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 {/* Name & Email */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
+                    <label
+                      htmlFor="contact-name-input"
+                      className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                    >
                       Your Name *
                     </label>
                     <input
+                      id="contact-name-input"
                       type="text"
                       required
                       value={formData.name}
@@ -191,10 +312,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
+                    <label
+                      htmlFor="contact-email-input"
+                      className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                    >
                       Direct Email *
                     </label>
                     <input
+                      id="contact-email-input"
                       type="email"
                       required
                       value={formData.email}
@@ -211,10 +336,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 {/* Company & Timeline */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
+                    <label
+                      htmlFor="contact-company-input"
+                      className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                    >
                       Studio or Brand (Optional)
                     </label>
                     <input
+                      id="contact-company-input"
                       type="text"
                       value={formData.company}
                       onChange={(e) => setFormData({ ...formData, company: e.target.value })}
@@ -224,10 +353,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
+                    <label
+                      htmlFor="contact-timeline-select"
+                      className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                    >
                       Desired Timeline
                     </label>
                     <select
+                      id="contact-timeline-select"
                       value={formData.desiredTimeline}
                       onChange={(e) => setFormData({ ...formData, desiredTimeline: e.target.value })}
                       className="w-full px-4 py-3 rounded-[8px] bg-[#080808] border border-[#262525] text-sm text-[#fcfcfc] focus:outline-none focus:border-[#fe1e34] shadow-svz-inset"
@@ -242,10 +375,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({
 
                 {/* Project Description */}
                 <div>
-                  <label className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5">
-                    Project Narrative & Intent *
+                  <label
+                    htmlFor="contact-description-textarea"
+                    className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block mb-1.5"
+                  >
+                    Project Narrative &amp; Intent *
                   </label>
                   <textarea
+                    id="contact-description-textarea"
                     rows={4}
                     required
                     value={formData.projectDescription}
@@ -263,7 +400,9 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   <label className="cursor-pointer block">
                     <Upload className="w-5 h-5 text-[#fe1e34] mx-auto mb-1" />
                     <span className="text-xs text-[#d4d2d2] block">
-                      {formData.fileAttachmentName ? formData.fileAttachmentName : 'Attach CAD or Reference Files (.step, .stl, .pdf, .zip)'}
+                      {formData.fileAttachmentName
+                        ? formData.fileAttachmentName
+                        : 'Attach CAD or Reference Files (.step, .stl, .pdf, .zip)'}
                     </span>
                     <span className="text-[10px] font-mono text-[#525252] block">Encrypted transfer up to 500MB</span>
                     <input
@@ -295,9 +434,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 {/* Submit Button */}
                 <button
                   type="submit"
-                  className="group w-full flex items-center justify-center gap-2 py-4 px-6 text-[11px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] rounded-[8px] border border-[#d4d2d2]/40 hover:border-[#fe1e34] bg-[#080808] hover:bg-[#121212] transition-all duration-300 shadow-svz-inset"
+                  disabled={isSubmitting}
+                  className="group w-full flex items-center justify-center gap-2 py-4 px-6 text-[11px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] rounded-[8px] border border-[#d4d2d2]/40 hover:border-[#fe1e34] bg-[#080808] hover:bg-[#121212] transition-all duration-300 shadow-svz-inset disabled:opacity-55"
                 >
-                  <span>Transmit Design Request</span>
+                  <span>{isSubmitting ? 'Transmitting Brief...' : 'Transmit Design Request'}</span>
                   <ArrowRight className="w-4 h-4 text-[#d4d2d2] group-hover:text-[#fe1e34] group-hover:translate-x-1 transition-all" />
                 </button>
               </form>
@@ -317,7 +457,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                     <Mail className="w-4 h-4 text-[#fe1e34] shrink-0 mt-0.5" />
                     <div>
                       <span className="text-[#525252] block text-[10px] font-mono uppercase">Direct Line</span>
-                      <a href="mailto:commissions@3drequests.studio" className="hover:text-[#fcfcfc] transition-colors font-medium">
+                      <a
+                        href="mailto:commissions@3drequests.studio"
+                        className="hover:text-[#fcfcfc] transition-colors font-medium"
+                      >
                         commissions@3drequests.studio
                       </a>
                     </div>
@@ -360,14 +503,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 Prefer a Technical Dialogue?
               </span>
               <p className="text-xs text-[#b5b2b2] font-light">
-                Schedule a 20-minute technical geometry alignment call with our principal 3D director.
+                Launch our 5-step interactive brief builder and choose your portfolio sector in seconds.
               </p>
               <button
                 type="button"
-                onClick={() => onRequestClick()}
+                onClick={() => onRequestClick(formData.sectorId)}
                 className="w-full py-3 px-4 text-[10px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] hover:text-[#fe1e34] border border-[#262525] hover:border-[#fe1e34] rounded-[8px] bg-[#080808] transition-colors shadow-svz-inset"
               >
-                Schedule Technical Alignment ↗
+                Open 5-Step Request Configurator ↗
               </button>
             </div>
           </div>
@@ -379,7 +522,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         <div className="mb-10 text-center space-y-2">
           <div className="inline-flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.25em] text-[#b5b2b2]">
             <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34]" />
-            <span>Clarity & FAQs</span>
+            <span>Clarity &amp; FAQs</span>
           </div>
           <h2 className="font-display text-3xl font-extrabold text-[#fcfcfc] tracking-tight">
             Frequently Addressed Questions<span className="text-[#fe1e34]">.</span>

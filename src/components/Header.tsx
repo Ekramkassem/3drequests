@@ -4,6 +4,8 @@ import { ArrowUpRight, Menu, X, Check, Copy, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence, useScroll, useSpring } from 'framer-motion';
 import { soundFX } from '../utils/soundFX.ts';
 
+import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
+
 interface HeaderProps {
   currentPage: PageType;
   onNavigate: (page: PageType) => void;
@@ -15,6 +17,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigate,
   onRequestClick,
 }) => {
+  const { isAdmin } = usePortfolioCms();
   const [scrolled, setScrolled] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -50,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
     { label: 'Portfolio', page: 'portfolio' },
     { label: 'About', page: 'about' },
     { label: 'Contact', page: 'contact' },
+    ...(isAdmin ? [{ label: 'CRM', page: 'crm' as PageType }] : []),
   ];
 
   const handleNav = (page: PageType, sectionId?: string) => {

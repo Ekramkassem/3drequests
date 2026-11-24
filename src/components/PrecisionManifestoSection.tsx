@@ -1,11 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import {
-  SYNTHESIZER_IMAGE,
-  LATTICE_IMAGE,
-  CHRONO_ORB_IMAGE,
-  LIQUID_CHROME_IMAGE,
-} from '../data/studioData.ts';
-import { ArrowDown, Layers } from 'lucide-react';
+import { ArrowDown } from 'lucide-react';
 
 interface PrecisionManifestoSectionProps {
   onExploreDisciplines?: () => void;
@@ -109,8 +103,8 @@ export const PrecisionManifestoSection: React.FC<PrecisionManifestoSectionProps>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
-        {/* Left 7 Columns: Word-by-Word Scroll-Illuminated Manifesto (Emblematica M-05 + M-07) */}
-        <div className="lg:col-span-7 space-y-6">
+        {/* Full-Width Word-by-Word Scroll-Illuminated Manifesto (Emblematica M-05 + M-07) */}
+        <div className="lg:col-span-12 space-y-6">
           <div className="text-xs sm:text-sm font-mono uppercase tracking-[0.2em] text-[#b5b2b2] font-semibold">
             AT 3DREQUESTS, WE BELIEVE GREAT 3D IS BUILT FROM THE GEOMETRY UP.
           </div>
@@ -215,114 +209,6 @@ export const PrecisionManifestoSection: React.FC<PrecisionManifestoSectionProps>
           )}
         </div>
 
-        {/* Right 5 Columns: Scroll-Scrubbed 4-Layer Exploded 3D Product Assembly */}
-        <div className="lg:col-span-5 lg:sticky lg:top-28">
-          <div className="relative rounded-[22px] glass-panel p-6 sm:p-8 overflow-hidden">
-            <div className="flex items-center justify-between border-b border-white/12 pb-4 mb-6 text-[10px] font-mono">
-              <span className="text-[#fcfcfc] font-bold flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-[#fe1e34]" />
-                <span>AXIAL EXPLODED ASSEMBLY</span>
-              </span>
-              <span className="text-[#fe1e34] font-bold tabular-nums">
-                EXPANSION: {Math.round(scrollProgress * 100)}%
-              </span>
-            </div>
-
-            {/* 4-Layer Axial Separation Viewport Driven 1:1 by Scroll Progress */}
-            <div className="relative h-[380px] sm:h-[420px] flex items-center justify-center">
-              {/* Central Axial Guide Vector Line */}
-              <div className="absolute inset-y-6 left-1/2 -translate-x-1/2 w-px border-l border-dashed border-[#fe1e34]/45 pointer-events-none" />
-
-              {/* Layer 1: Top Acoustic Bezel & Rotary Encoders (Moves Upward on Scroll) */}
-              <div
-                style={{
-                  transform: `translate3d(0, ${-scrollProgress * 92}px, 0) scale(${
-                    1 - scrollProgress * 0.04
-                  })`,
-                }}
-                className={`absolute w-[78%] h-28 rounded-[12px] overflow-hidden border transition-colors duration-300 shadow-2xl ${
-                  hoveredPin === 1 ? 'border-[#fe1e34]' : 'border-white/20'
-                }`}
-              >
-                <img
-                  src={SYNTHESIZER_IMAGE}
-                  alt="Layer 01 — Top CNC Aluminum Unibody"
-                  className="w-full h-full object-cover object-top"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#080808]/80 via-transparent to-[#080808]/80 flex items-center justify-between px-3 text-[9px] font-mono">
-                  <span className="text-[#fe1e34] font-bold">L01 // CNC BEZEL</span>
-                  <span className="text-[#fcfcfc]">±0.02mm STEP</span>
-                </div>
-              </div>
-
-              {/* Layer 2: Internal Generative Lattice Core (Slightly Above Center) */}
-              <div
-                style={{
-                  transform: `translate3d(0, ${-scrollProgress * 28}px, 0) scale(${
-                    0.96 - scrollProgress * 0.02
-                  })`,
-                }}
-                className={`absolute w-[74%] h-28 rounded-[12px] overflow-hidden border transition-colors duration-300 shadow-2xl ${
-                  hoveredPin === 2 ? 'border-[#fe1e34]' : 'border-white/15'
-                }`}
-              >
-                <img
-                  src={LATTICE_IMAGE}
-                  alt="Layer 02 — Structural SLA Lattice Core"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#080808]/80 via-transparent to-[#080808]/80 flex items-center justify-between px-3 text-[9px] font-mono">
-                  <span className="text-[#fe1e34] font-bold">L02 // SLA LATTICE</span>
-                  <span className="text-[#fcfcfc]">MANIFOLD STL</span>
-                </div>
-              </div>
-
-              {/* Layer 3: Kinematic Gear & Optical Core (Slightly Below Center) */}
-              <div
-                style={{
-                  transform: `translate3d(0, ${scrollProgress * 36}px, 0) scale(${
-                    0.96 - scrollProgress * 0.02
-                  })`,
-                }}
-                className={`absolute w-[74%] h-28 rounded-[12px] overflow-hidden border transition-colors duration-300 shadow-2xl ${
-                  hoveredPin === 2 ? 'border-[#fe1e34]' : 'border-white/15'
-                }`}
-              >
-                <img
-                  src={CHRONO_ORB_IMAGE}
-                  alt="Layer 03 — Kinematic Sub-D Assembly"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#080808]/80 via-transparent to-[#080808]/80 flex items-center justify-between px-3 text-[9px] font-mono">
-                  <span className="text-[#fe1e34] font-bold">L03 // QUAD TOPOLOGY</span>
-                  <span className="text-[#fcfcfc]">SUB-D LV2 FBX</span>
-                </div>
-              </div>
-
-              {/* Layer 4: Base Thermal & PBR Shader Chassis (Moves Downward on Scroll) */}
-              <div
-                style={{
-                  transform: `translate3d(0, ${scrollProgress * 98}px, 0) scale(${
-                    1 - scrollProgress * 0.04
-                  })`,
-                }}
-                className={`absolute w-[78%] h-28 rounded-[12px] overflow-hidden border transition-colors duration-300 shadow-2xl ${
-                  hoveredPin === 3 ? 'border-[#fe1e34]' : 'border-white/20'
-                }`}
-              >
-                <img
-                  src={LIQUID_CHROME_IMAGE}
-                  alt="Layer 04 — Base Thermal & Lookdev Pass"
-                  className="w-full h-full object-cover object-bottom"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#080808]/80 via-transparent to-[#080808]/80 flex items-center justify-between px-3 text-[9px] font-mono">
-                  <span className="text-[#fe1e34] font-bold">L04 // PBR SHADER</span>
-                  <span className="text-[#fcfcfc]">8K MULTI-UDIM</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </section>
   );

@@ -319,6 +319,7 @@ function StudioAppShell() {
                   onRequestClick={handleOpenBriefing}
                   onSelectProject={handleSelectProject}
                   on3dReady={() => setIs3dReady(true)}
+                  heroActive={!showSplash}
                 />
               )}
 

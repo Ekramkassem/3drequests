@@ -10,7 +10,13 @@ import {
   Tag,
   Layers,
 } from 'lucide-react';
-import { motion, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
+import {
+  motion,
+  useScroll,
+  useTransform,
+  useSpring,
+  useReducedMotion,
+} from 'framer-motion';
 import { PrecisionManifestoSection } from '../PrecisionManifestoSection.tsx';
 import { PinnedDisciplinesDeck } from '../PinnedDisciplinesDeck.tsx';
 import { EmblematicaIntegratedSections } from '../EmblematicaIntegratedSections.tsx';
@@ -23,6 +29,7 @@ interface HomePageProps {
   onRequestClick: (preselectedType?: string, preselectedBudget?: string) => void;
   onSelectProject: (project: ProjectItem) => void;
   on3dReady?: () => void;
+  heroActive?: boolean;
 }
 
 const MARQUEE_ITEMS = [
@@ -36,11 +43,22 @@ const MARQUEE_ITEMS = [
   'FULL IP & COMMERCIAL RIGHTS TRANSFERRED',
 ];
 
+const HERO_LINE_1 = 'BRING ANY 3D IDEA';
+const HERO_LINE_2 = 'from sketch';
+const HERO_LINE_3 = 'TO PRODUCTION READY';
+const HERO_TOTAL_CHARS = HERO_LINE_1.length + HERO_LINE_2.length + HERO_LINE_3.length;
+
+const HERO_PARAGRAPH_WORDS =
+  'Turn rough concept sketches, reference photos, or product ideas into watertight 3D print STLs, custom sculpted characters, and photorealistic renders. Zero CAD software or 3D modeling experience required.'.split(
+    ' '
+  );
+
 export const HomePage: React.FC<HomePageProps> = ({
   onNavigate,
   onOpenPortfolioSector,
   onRequestClick,
   on3dReady,
+  heroActive = true,
 }) => {
   const [, setCurrentScrollProgress] = useState<number>(0);
 
@@ -101,6 +119,80 @@ export const HomePage: React.FC<HomePageProps> = ({
   const bgGlowY = useTransform(smoothProgress, [0, 1], shouldReduceMotion ? ['0%', '0%'] : ['0%', '35%']);
   const bgGlowOpacity = useTransform(smoothProgress, [0, 0.8, 1], shouldReduceMotion ? [1, 1, 1] : [1, 0.6, 0.15]);
 
+  // Sequential typing animation across all 3 hero headline segments (waits until splash finishes)
+  const [typedChars, setTypedChars] = useState<number>(() =>
+    shouldReduceMotion ? HERO_TOTAL_CHARS : 0
+  );
+
+  useEffect(() => {
+    if (shouldReduceMotion) {
+      setTypedChars(HERO_TOTAL_CHARS);
+      return;
+    }
+    if (!heroActive) return;
+
+    setTypedChars(0);
+    let intervalId: number | undefined;
+    const startTimer = window.setTimeout(() => {
+      intervalId = window.setInterval(() => {
+        setTypedChars((prev) => {
+          if (prev >= HERO_TOTAL_CHARS) {
+            if (intervalId) window.clearInterval(intervalId);
+            return HERO_TOTAL_CHARS;
+          }
+          return prev + 1;
+        });
+      }, 32);
+    }, 140);
+
+    return () => {
+      window.clearTimeout(startTimer);
+      if (intervalId) window.clearInterval(intervalId);
+    };
+  }, [shouldReduceMotion, heroActive]);
+
+  const typedLine1 = HERO_LINE_1.slice(0, Math.min(typedChars, HERO_LINE_1.length));
+  const typedLine2 = HERO_LINE_2.slice(
+    0,
+    Math.max(0, Math.min(typedChars - HERO_LINE_1.length, HERO_LINE_2.length))
+  );
+  const typedLine3 = HERO_LINE_3.slice(
+    0,
+    Math.max(0, Math.min(typedChars - HERO_LINE_1.length - HERO_LINE_2.length, HERO_LINE_3.length))
+  );
+  const isTypingLine1 = typedChars < HERO_LINE_1.length;
+  const isTypingLine2 =
+    typedChars >= HERO_LINE_1.length && typedChars < HERO_LINE_1.length + HERO_LINE_2.length;
+  const isTypingLine3 =
+    typedChars >= HERO_LINE_1.length + HERO_LINE_2.length && typedChars < HERO_TOTAL_CHARS;
+  const isTypingDone = typedChars >= HERO_TOTAL_CHARS;
+
+  // Zero-rerender pointer tracking for both crimson Slide 9 Glow CTA buttons
+  const bfSpotRef = useRef<HTMLSpanElement>(null);
+  const reqSpotRef = useRef<HTMLSpanElement>(null);
+
+  const handleGlowPointerMove = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    spotRef: React.RefObject<HTMLSpanElement | null>
+  ) => {
+    const spot = spotRef.current;
+    if (!spot) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(12, Math.min(88, ((e.clientY - rect.top) / rect.height) * 100));
+    spot.style.left = `${x}%`;
+    spot.style.top = `${y}%`;
+  };
+
+  const handleGlowPointerLeave = (spotRef: React.RefObject<HTMLSpanElement | null>) => {
+    const spot = spotRef.current;
+    if (!spot) return;
+    spot.style.left = '50%';
+    spot.style.top = '50%';
+  };
+
+  const showHeroButtons = isTypingDone || Boolean(shouldReduceMotion);
+
   return (
     <div className="space-y-28 md:space-y-36 pb-28">
       {/* ---------------- 01 — HERO: CINEMATIC OPENING EXPERIENCE ---------------- */}
@@ -135,22 +227,65 @@ export const HomePage: React.FC<HomePageProps> = ({
               style={{ y: heroTextY, opacity: heroTextOpacity }}
               className="space-y-2 select-none"
             >
-              <div className="overflow-hidden">
+              <div className="overflow-visible py-1">
                 <motion.h1
-                  initial={{ y: 40, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  transition={{ duration: 0.8, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                  className="font-display text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold text-[#fcfcfc] tracking-[-0.04em] leading-[0.96] uppercase drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)]"
+                  initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.75, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative font-display text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold text-[#fcfcfc] tracking-[-0.04em] leading-[1.04] uppercase drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)]"
                 >
-                  <span className="inline-block bg-gradient-to-r from-white via-[#f3efef] to-[#a3a3a3] bg-clip-text text-transparent">
-                    BRING ANY 3D IDEA
+                  {/* Invisible full-text spacer to prevent any layout jump while typing */}
+                  <span aria-hidden="true" className="invisible pointer-events-none select-none block">
+                    <span className="inline-block">{HERO_LINE_1}</span>
+                    <br />
+                    <span className="font-serif italic font-normal tracking-tight normal-case lowercase text-5xl sm:text-6xl md:text-7xl lg:text-[88px] pr-3">
+                      {HERO_LINE_2}
+                    </span>
+                    <br />
+                    <span className="block max-w-full whitespace-normal text-[27px] sm:text-[38px] md:text-[48px] lg:text-[60px] leading-[1.08] pt-1 pb-1">
+                      {HERO_LINE_3}.
+                    </span>
                   </span>
-                  <br />
-                  <span className="font-serif italic font-normal tracking-tight text-[#e5e5e5] normal-case lowercase text-5xl sm:text-6xl md:text-7xl lg:text-[88px] pr-2">
-                    from sketch
-                  </span>{' '}
-                  <span className="inline-block text-[#fcfcfc]">
-                    TO PRODUCTION READY<span className="text-[#fe1e34] inline-block animate-pulse">.</span>
+
+                  {/* Live typing overlay */}
+                  <span className="absolute inset-0 block">
+                    <span className="inline-block bg-gradient-to-r from-white via-[#f3efef] to-[#a3a3a3] bg-clip-text text-transparent">
+                      {typedLine1}
+                    </span>
+                    {isTypingLine1 && (
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-[3px] h-[0.78em] bg-[#fe1e34] ml-1 align-baseline animate-pulse"
+                      />
+                    )}
+                    <br />
+                    <span className="font-serif italic font-normal tracking-tight text-[#e5e5e5] normal-case lowercase text-5xl sm:text-6xl md:text-7xl lg:text-[88px] pr-3">
+                      {typedLine2}
+                    </span>
+                    {isTypingLine2 && (
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-[3px] h-[0.74em] bg-[#fe1e34] mr-1 align-baseline animate-pulse"
+                      />
+                    )}
+                    <br />
+                    <motion.span
+                      initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.7, delay: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                      className="block max-w-full whitespace-normal text-[#ff0000] text-[27px] sm:text-[38px] md:text-[48px] lg:text-[60px] leading-[1.08] pt-1 pb-1"
+                    >
+                      {typedLine3}
+                      {isTypingLine3 && (
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-[3px] h-[0.82em] bg-[#ff0000] ml-1 align-baseline animate-pulse"
+                        />
+                      )}
+                      {isTypingDone && (
+                        <span className="text-[#fe1e34] inline-block animate-pulse">.</span>
+                      )}
+                    </motion.span>
                   </span>
                 </motion.h1>
               </div>
@@ -172,54 +307,227 @@ export const HomePage: React.FC<HomePageProps> = ({
             </motion.div>
 
             {/* Asymmetrical Information & Action Strata */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 pt-5 items-end border-t border-white/12">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 pt-5 items-end border-t border-white/12">
               {/* Left Column: Narrative Statement & CTAs */}
-              <div className="lg:col-span-7 space-y-6">
-                <p className="text-[#d4d2d2] text-sm sm:text-lg max-w-xl leading-relaxed font-light drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
-                  Turn rough concept sketches, reference photos, or product ideas into watertight 3D print STLs, custom sculpted characters, and photorealistic renders. Zero CAD software or 3D modeling experience required.
+              <div className="lg:col-span-8 space-y-6">
+                <p
+                  className="relative overflow-hidden text-[#d4d2d2] font-mono font-bold text-[18px] max-w-2xl leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]"
+                  style={{ perspective: '700px' }}
+                >
+                  {isTypingDone && !shouldReduceMotion && (
+                    <span
+                      aria-hidden="true"
+                      className="hero-para-scanline pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-[#fe1e34]/35 to-transparent skew-x-[-18deg] blur-sm"
+                    />
+                  )}
+                  {HERO_PARAGRAPH_WORDS.map((word, wIdx) => (
+                    <motion.span
+                      key={`${word}-${wIdx}`}
+                      initial={
+                        shouldReduceMotion
+                          ? { opacity: 1, y: 0, rotateX: 0, scale: 1, filter: 'blur(0px)' }
+                          : { opacity: 0, y: 20, rotateX: 42, scale: 0.92, filter: 'blur(8px)' }
+                      }
+                      animate={
+                        isTypingDone || shouldReduceMotion
+                          ? { opacity: 1, y: 0, rotateX: 0, scale: 1, filter: 'blur(0px)' }
+                          : { opacity: 0, y: 20, rotateX: 42, scale: 0.92, filter: 'blur(8px)' }
+                      }
+                      transition={{
+                        duration: 0.55,
+                        delay: isTypingDone ? wIdx * 0.026 : 0,
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
+                      className="inline-block mr-[0.34em] origin-bottom"
+                    >
+                      {word}
+                    </motion.span>
+                  ))}
                 </p>
 
-                {/* CTA Trio: Big Black Friday Offer Button + Start Request + Explore Portfolio */}
-                <div className="flex flex-wrap items-center gap-3.5">
-                  <motion.button
-                    whileHover={{ scale: 1.03, y: -2 }}
-                    whileTap={{ scale: 0.97 }}
+                {/* CTA Trio: Collapsed-Point Bloom Intro -> Gentle Float (single row on desktop) */}
+                <div className="flex flex-wrap lg:flex-nowrap items-center gap-3 xl:gap-3.5">
+                  <button
                     type="button"
                     data-testid="home-hero-black-friday-btn"
                     onClick={() => onNavigate('black-friday')}
-                    className="group relative inline-flex items-center gap-2.5 px-6 sm:px-7 py-3.5 text-[11px] sm:text-xs font-mono uppercase tracking-[0.14em] bg-gradient-to-r from-[#fe1e34] via-[#ff2e44] to-[#e11d48] text-white rounded-[12px] border border-white/30 shadow-[0_0_32px_rgba(254,30,52,0.6),0_0_14px_rgba(34,211,238,0.25)] hover:shadow-[0_0_45px_rgba(254,30,52,0.9)] transition-all duration-300 font-extrabold overflow-hidden cursor-pointer"
+                    onMouseLeave={() => handleGlowPointerLeave(bfSpotRef)}
+                    onMouseMove={(e) => handleGlowPointerMove(e, bfSpotRef)}
+                    className={`group slide-9-glow-btn hero-cta-interactive relative inline-flex items-center justify-center gap-2 px-5 xl:px-6 py-3.5 text-[13px] xl:text-sm font-sans font-semibold tracking-[0.02em] whitespace-nowrap shrink-0 text-white rounded-[16px] overflow-visible cursor-pointer ${
+                      showHeroButtons ? 'hero-btn-form-0' : 'opacity-0 pointer-events-none'
+                    }`}
                   >
-                    <motion.span
-                      className="absolute inset-0 w-1/2 h-full bg-gradient-to-r from-transparent via-white/35 to-transparent skew-x-12 pointer-events-none"
-                      animate={{ x: ['-150%', '300%'] }}
-                      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                    {/* Outer Slide-9 ambient radial crimson-magenta glow halo */}
+                    <span
+                      aria-hidden="true"
+                      className="slide-9-glow-halo pointer-events-none absolute -inset-x-8 -inset-y-6 -z-10 opacity-75"
                     />
-                    <Flame className="relative z-10 w-4 h-4 text-white shrink-0" />
-                    <span className="relative z-10">Black Friday · 60% OFF ($100)</span>
-                    <ArrowUpRight className="relative z-10 w-3.5 h-3.5 text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
-                  </motion.button>
 
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
+                    {/* Clipped luminous crimson-red surface with animated liquid red/rose/magenta orbs */}
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 rounded-[16px] overflow-hidden bg-[linear-gradient(135deg,#ff293f_0%,#d90d2d_52%,#9e0728_100%)] ${
+                        showHeroButtons ? 'hero-btn-clip-0' : ''
+                      }`}
+                    >
+                      <span
+                        className="slide-9-blob-a absolute -left-[10%] -top-[35%] w-[68%] h-[175%] rounded-full blur-[15px] opacity-95"
+                        style={{
+                          background:
+                            'radial-gradient(circle, #ff0a22 0%, #ff3b2f 48%, transparent 74%)',
+                        }}
+                      />
+                      <span
+                        className="slide-9-blob-b absolute left-[18%] -top-[38%] w-[64%] h-[180%] rounded-full blur-[15px] opacity-95"
+                        style={{
+                          background:
+                            'radial-gradient(circle, #ff1668 0%, #c80f8a 52%, transparent 74%)',
+                        }}
+                      />
+                      <span
+                        className="slide-9-blob-c absolute right-[-6%] -top-[30%] w-[58%] h-[168%] rounded-full blur-[16px] opacity-95"
+                        style={{
+                          background:
+                            'radial-gradient(circle, #ff2a55 0%, #b50f82 54%, transparent 74%)',
+                        }}
+                      />
+                      <span
+                        ref={bfSpotRef}
+                        className="absolute left-1/2 top-1/2 w-32 h-32 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[18px] opacity-55 scale-90 group-hover:opacity-100 group-hover:scale-125 transition-all duration-300 ease-out"
+                        style={{
+                          background:
+                            'radial-gradient(circle, rgba(255,68,88,0.98) 0%, rgba(254,30,52,0.85) 45%, rgba(200,15,130,0.48) 75%, transparent 100%)',
+                        }}
+                      />
+                      <span
+                        className="absolute inset-0 rounded-[16px]"
+                        style={{
+                          boxShadow:
+                            'inset 0 0 18px 3px rgba(255, 62, 78, 0.75), inset 0 1px 2px rgba(255, 224, 228, 0.58)',
+                        }}
+                      />
+                    </span>
+
+                    <span
+                      className={`relative z-10 inline-flex items-center gap-2 text-white drop-shadow-[0_1px_10px_rgba(0,0,0,0.42)] ${
+                        showHeroButtons ? 'hero-btn-label-0' : 'opacity-0'
+                      }`}
+                    >
+                      <Flame className="w-4 h-4 text-white shrink-0" />
+                      <span>Black Friday · 60% OFF</span>
+                    </span>
+                  </button>
+
+                  <button
                     type="button"
                     onClick={() => onRequestClick()}
-                    className="group glass-button inline-flex items-center gap-2.5 px-6 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] rounded-[12px] transition-all duration-300 cursor-pointer"
+                    onMouseLeave={() => handleGlowPointerLeave(reqSpotRef)}
+                    onMouseMove={(e) => handleGlowPointerMove(e, reqSpotRef)}
+                    className={`group slide-9-glow-btn hero-cta-interactive relative inline-flex items-center justify-center gap-2 px-5 xl:px-6 py-3.5 text-[13px] xl:text-sm font-sans font-semibold tracking-[0.02em] whitespace-nowrap shrink-0 text-white rounded-[16px] overflow-visible cursor-pointer ${
+                      showHeroButtons ? 'hero-btn-form-1' : 'opacity-0 pointer-events-none'
+                    }`}
                   >
-                    <span>Start Your 3D Request</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#d4d2d2] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-300" />
-                  </motion.button>
+                    {/* Outer Slide-9 ambient radial crimson-magenta glow halo */}
+                    <span
+                      aria-hidden="true"
+                      className="slide-9-glow-halo pointer-events-none absolute -inset-x-8 -inset-y-6 -z-10 opacity-75"
+                    />
 
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
+                    {/* Clipped luminous crimson-red surface with animated liquid red/rose/magenta orbs */}
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 rounded-[16px] overflow-hidden bg-[linear-gradient(135deg,#ff293f_0%,#d90d2d_52%,#9e0728_100%)] ${
+                        showHeroButtons ? 'hero-btn-clip-1' : ''
+                      }`}
+                    >
+                      <span
+                        className="slide-9-blob-a absolute -left-[10%] -top-[35%] w-[68%] h-[175%] rounded-full blur-[15px] opacity-95"
+                        style={{
+                          background:
+                            'radial-gradient(circle, #ff0a22 0%, #ff3b2f 48%, transparent 74%)',
+                        }}
+                      />
+                      <span
+                        className="slide-9-blob-b absolute left-[18%] -top-[38%] w-[64%] h-[180%] rounded-full blur-[15px] opacity-95"
+                        style={{
+                          background:
+                            'radial-gradient(circle, #ff1668 0%, #c80f8a 52%, transparent 74%)',
+                        }}
+                      />
+                      <span
+                        className="slide-9-blob-c absolute right-[-6%] -top-[30%] w-[58%] h-[168%] rounded-full blur-[16px] opacity-95"
+                        style={{
+                          background:
+                            'radial-gradient(circle, #ff2a55 0%, #b50f82 54%, transparent 74%)',
+                        }}
+                      />
+                      <span
+                        ref={reqSpotRef}
+                        className="absolute left-1/2 top-1/2 w-32 h-32 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[18px] opacity-55 scale-90 group-hover:opacity-100 group-hover:scale-125 transition-all duration-300 ease-out"
+                        style={{
+                          background:
+                            'radial-gradient(circle, rgba(255,68,88,0.98) 0%, rgba(254,30,52,0.85) 45%, rgba(200,15,130,0.48) 75%, transparent 100%)',
+                        }}
+                      />
+                      <span
+                        className="absolute inset-0 rounded-[16px]"
+                        style={{
+                          boxShadow:
+                            'inset 0 0 18px 3px rgba(255, 62, 78, 0.75), inset 0 1px 2px rgba(255, 224, 228, 0.58)',
+                        }}
+                      />
+                    </span>
+
+                    <span
+                      className={`relative z-10 inline-flex items-center gap-2 text-white drop-shadow-[0_1px_10px_rgba(0,0,0,0.42)] ${
+                        showHeroButtons ? 'hero-btn-label-1' : 'opacity-0'
+                      }`}
+                    >
+                      <span>Start Your 3D Request</span>
+                      <ArrowUpRight className="w-4 h-4 text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
+                    </span>
+                  </button>
+
+                  <button
                     type="button"
                     onClick={() => onNavigate('portfolio')}
-                    className="group glass-button inline-flex items-center gap-2 px-6 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#d4d2d2] hover:text-[#fcfcfc] rounded-[12px] transition-all duration-300 cursor-pointer"
+                    className={`group relative glass-button explore-portfolio-glow-btn hero-cta-interactive inline-flex items-center justify-center gap-2 px-5 xl:px-6 py-3.5 text-[11px] font-mono uppercase tracking-[0.16em] whitespace-nowrap shrink-0 text-[#e5e5e5] hover:text-white rounded-[16px] overflow-hidden cursor-pointer ${
+                      showHeroButtons
+                        ? 'hero-btn-form-2-clipped'
+                        : 'opacity-0 pointer-events-none'
+                    }`}
                   >
-                    <span>Explore Portfolio</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#d4d2d2] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
-                  </motion.button>
+                    {/* Luminous radial hover glow layer inside Explore Portfolio */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-[radial-gradient(circle_at_50%_50%,rgba(254,30,52,0.34)_0%,rgba(34,211,238,0.22)_58%,transparent_100%)]"
+                    />
+                    {!shouldReduceMotion && (
+                      <motion.span
+                        aria-hidden="true"
+                        initial={{ x: '-140%', opacity: 0 }}
+                        animate={
+                          isTypingDone
+                            ? { x: ['-140%', '240%'], opacity: [0.95, 0] }
+                            : { x: '-140%', opacity: 0 }
+                        }
+                        transition={{
+                          duration: 1.4,
+                          delay: isTypingDone ? 0.8 : 0,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-[#22d3ee]/55 to-transparent skew-x-12"
+                      />
+                    )}
+                    <span
+                      className={`relative z-10 inline-flex items-center gap-2 ${
+                        showHeroButtons ? 'hero-btn-label-2' : 'opacity-0'
+                      }`}
+                    >
+                      <span>Explore Portfolio</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-[#d4d2d2] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
+                    </span>
+                  </button>
                 </div>
 
                 {/* Trust Badges Bar */}
@@ -242,7 +550,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
 
               {/* Right Column: Studio Commercial Trust Quad Plate */}
-              <div className="lg:col-span-5 grid grid-cols-2 gap-4">
+              <div className="lg:col-span-4 grid grid-cols-2 gap-3.5">
                 <div className="p-4 rounded-[14px] glass-panel glass-panel-hover space-y-1 transition-all duration-300">
                   <span className="text-[10px] font-mono text-[#fe1e34] uppercase tracking-wider block font-semibold">ENTRY TIER</span>
                   <span className="font-display text-lg font-bold text-[#fcfcfc] block">From $100</span>

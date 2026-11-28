@@ -508,6 +508,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
   const checkoutSectionRef = useRef<HTMLElement>(null);
   const manifestoSectionRef = useRef<HTMLElement>(null);
   const [manifestoProgress, setManifestoProgress] = useState<number>(0);
+  const clientNameInputRef = useRef<HTMLInputElement>(null);
   const ideaTextareaRef = useRef<HTMLTextAreaElement>(null);
   const paypalButtonsContainerRef = useRef<HTMLDivElement>(null);
 
@@ -809,7 +810,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
     triggerFormNeonPulse(1.0, true);
     checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.setTimeout(() => {
-      ideaTextareaRef.current?.focus();
+      clientNameInputRef.current?.focus();
     }, 650);
   }, [triggerFormNeonPulse]);
 
@@ -1476,12 +1477,28 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
 
           {/* Right 5 Columns: GLASSMORPHIC & ANIMATED NOVEMBER 30 COUNTDOWN + 2/5 SLOTS MODULE */}
           <motion.div
-            initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: 28, y: 22, scale: 0.97, filter: 'blur(6px)' }}
-            whileInView={{ opacity: 1, x: 0, y: 0, scale: 1, filter: 'blur(0px)' }}
+            initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: 28, y: 22, scale: 0.97 }}
+            whileInView={{ opacity: 1, x: 0, y: 0, scale: 1 }}
             viewport={{ once: false, amount: 0.2 }}
             transition={{ duration: 0.68, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-            className="lg:col-span-5 relative flex flex-col justify-center rounded-[24px] bg-[#0b0a12]/38 bg-gradient-to-br from-white/[0.12] via-[#0c0b14]/32 to-[#07070c]/46 backdrop-blur-2xl backdrop-saturate-150 border border-white/[0.24] p-5 sm:p-7 shadow-[0_28px_90px_rgba(0,0,0,0.58),inset_0_1px_1px_rgba(255,255,255,0.32)] gap-6 overflow-hidden"
+            style={{
+              background:
+                'linear-gradient(145deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.012) 48%, rgba(10,10,18,0.04) 100%)',
+              backdropFilter: 'blur(14px) saturate(175%)',
+              WebkitBackdropFilter: 'blur(14px) saturate(175%)',
+            }}
+            className="lg:col-span-5 relative flex flex-col justify-center rounded-[24px] border border-white/[0.26] p-5 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.32),inset_0_1.5px_1px_rgba(255,255,255,0.55),inset_0_-1px_1px_rgba(255,255,255,0.14)] gap-6 overflow-hidden"
           >
+            {/* Ultra-Sheer Optical Glass Diagonal Refraction Sheen */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-[24px] z-[5]"
+              style={{
+                background:
+                  'linear-gradient(126deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.01) 26%, transparent 50%, rgba(255,255,255,0.025) 100%)',
+              }}
+            />
+
             {/* Live 60fps Showroom RGB Perimeter Glow on Counter Card */}
             <ShowroomEdgeGlowCanvas
               pulseBoostRef={counterPulseBoostRef}
@@ -1492,28 +1509,32 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
             {/* Side Glass Rim Specular Neon Bars */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-7 left-0 w-[2px] z-20 bg-gradient-to-b from-transparent via-[#fe1e34]/95 to-transparent shadow-[0_0_18px_rgba(254,30,52,0.95)]"
+              className="pointer-events-none absolute inset-y-7 left-0 w-[2px] z-20 bg-gradient-to-b from-transparent via-[#fe1e34]/95 to-transparent shadow-[0_0_20px_rgba(254,30,52,1)]"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-7 right-0 w-[2px] z-20 bg-gradient-to-b from-transparent via-[#22d3ee]/85 to-transparent shadow-[0_0_18px_rgba(34,211,238,0.9)]"
+              className="pointer-events-none absolute inset-y-7 right-0 w-[2px] z-20 bg-gradient-to-b from-transparent via-[#22d3ee]/90 to-transparent shadow-[0_0_20px_rgba(34,211,238,0.95)]"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-10 top-0 h-[1px] z-20 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+              className="pointer-events-none absolute inset-x-8 top-0 h-[1.5px] z-20 bg-gradient-to-r from-transparent via-white/85 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-12 bottom-0 h-[1px] z-20 bg-gradient-to-r from-transparent via-white/40 to-transparent"
             />
 
             {/* 1. GLASSMORPHIC & ANIMATED NOVEMBER 30 COUNTDOWN COUNTER */}
             <div data-testid="bf-countdown-timer" className="relative z-20 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-mono font-extrabold uppercase tracking-[0.18em] text-[#ff7b8a]">
+                <span className="text-[11px] font-mono font-extrabold uppercase tracking-[0.18em] text-[#ff7b8a] drop-shadow-[0_0_12px_rgba(254,30,52,0.55)]">
                   <GlitchDecodeText
                     text="OFFER ENDS NOVEMBER 30"
                     triggerKey={decodeCycle}
                     reducedMotion={shouldReduceMotion}
                   />
                 </span>
-                <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#22d3ee]">
+                <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#22d3ee] drop-shadow-[0_0_10px_rgba(34,211,238,0.5)]">
                   23:59 DEADLINE
                 </span>
               </div>
@@ -1530,16 +1551,20 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                     <motion.div
                       key={unit.label}
                       whileHover={{ y: -3, scale: 1.03 }}
-                      className={`relative overflow-hidden rounded-[16px] p-3 sm:p-4 text-center backdrop-blur-xl border transition-all ${
+                      style={{
+                        backdropFilter: 'blur(10px) saturate(160%)',
+                        WebkitBackdropFilter: 'blur(10px) saturate(160%)',
+                      }}
+                      className={`relative overflow-hidden rounded-[16px] p-3 sm:p-4 text-center border transition-all ${
                         unit.accent
-                          ? 'bg-gradient-to-b from-[#fe1e34]/28 via-[#fe1e34]/12 to-white/[0.05] border-[#fe1e34]/70 shadow-[0_0_28px_rgba(254,30,52,0.38),inset_0_1px_1px_rgba(255,255,255,0.45)]'
-                          : 'bg-gradient-to-b from-white/[0.14] via-white/[0.05] to-black/25 border-white/[0.24] shadow-[0_12px_30px_rgba(0,0,0,0.4),inset_0_1px_1px_rgba(255,255,255,0.35)]'
+                          ? 'bg-gradient-to-b from-[#fe1e34]/14 via-[#fe1e34]/5 to-transparent border-[#fe1e34]/75 shadow-[0_0_28px_rgba(254,30,52,0.45),inset_0_1px_1.5px_rgba(255,255,255,0.52)]'
+                          : 'bg-gradient-to-b from-white/[0.055] via-white/[0.015] to-transparent border-white/[0.24] shadow-[0_8px_24px_rgba(0,0,0,0.16),inset_0_1px_1.5px_rgba(255,255,255,0.45)]'
                       }`}
                     >
                       {/* Top Glass Specular Highlight */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-3 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/70 to-transparent"
+                        className="pointer-events-none absolute inset-x-2.5 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/85 to-transparent"
                       />
 
                       <div className="relative h-9 sm:h-11 xl:h-12 flex items-center justify-center overflow-hidden">
@@ -1560,8 +1585,8 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                             className={`font-mono text-3xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight tabular-nums leading-none block ${
                               unit.accent
-                                ? 'text-[#ff7b8a] drop-shadow-[0_0_16px_rgba(254,30,52,0.8)]'
-                                : 'text-[#fcfcfc] drop-shadow-[0_4px_14px_rgba(0,0,0,0.65)]'
+                                ? 'text-[#ff7b8a] drop-shadow-[0_0_16px_rgba(254,30,52,0.85)]'
+                                : 'text-[#fcfcfc] drop-shadow-[0_2px_14px_rgba(0,0,0,0.45)]'
                             }`}
                           >
                             {formattedVal}
@@ -1569,7 +1594,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                         </AnimatePresence>
                       </div>
 
-                      <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#c7c3d4] mt-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#e2dfec] mt-1.5">
                         {unit.label}
                       </div>
                     </motion.div>
@@ -1581,16 +1606,22 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
             {/* 2. GLASSMORPHIC & ANIMATED 2/5 SLOTS LEFT AVAILABILITY TRACKER */}
             <div
               data-testid="bf-slots-availability"
-              className="relative z-20 rounded-[18px] bg-white/[0.06] bg-gradient-to-br from-white/[0.12] via-[#12101b]/45 to-black/45 backdrop-blur-xl border border-white/[0.22] p-4 sm:p-5 space-y-4 shadow-[0_16px_40px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.28)]"
+              style={{
+                background:
+                  'linear-gradient(145deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.01) 55%, rgba(10,10,18,0.035) 100%)',
+                backdropFilter: 'blur(10px) saturate(165%)',
+                WebkitBackdropFilter: 'blur(10px) saturate(165%)',
+              }}
+              className="relative z-20 rounded-[18px] border border-white/[0.24] p-4 sm:p-5 space-y-4 shadow-[0_10px_28px_rgba(0,0,0,0.18),inset_0_1px_1.5px_rgba(255,255,255,0.42)]"
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#b8b4c7] block">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#d4d0e2] block">
                     STRICT 5-CLIENT ALLOCATION
                   </span>
                   <div className="text-sm sm:text-base font-display font-extrabold uppercase text-[#fcfcfc] mt-0.5">
                     ONLY{' '}
-                    <span className="text-[#22d3ee] drop-shadow-[0_0_12px_rgba(34,211,238,0.55)]">
+                    <span className="text-[#22d3ee] drop-shadow-[0_0_14px_rgba(34,211,238,0.65)]">
                       {REMAINING_OFFER_SLOTS} OF {TOTAL_OFFER_SLOTS} SLOTS LEFT
                     </span>{' '}
                     <span className="text-xs font-mono text-[#ff7b8a]">
@@ -1605,13 +1636,13 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
               </div>
 
               {/* Animated Glowing Progress Bar (3/5 Claimed = 60% Filled, 2/5 Glowing Open) */}
-              <div className="relative h-3.5 w-full rounded-full bg-black/55 border border-white/20 overflow-hidden p-0.5">
+              <div className="relative h-3.5 w-full rounded-full bg-white/[0.04] backdrop-blur-sm border border-white/22 overflow-hidden p-0.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.2)]">
                 <motion.div
                   initial={{ width: '0%' }}
                   whileInView={{ width: '60%' }}
                   viewport={{ once: false }}
                   transition={{ duration: 1.25, ease: [0.16, 1, 0.3, 1] }}
-                  className="relative h-full rounded-full bg-gradient-to-r from-[#fe1e34] via-[#ff4757] to-[#22d3ee] shadow-[0_0_22px_rgba(254,30,52,0.9)]"
+                  className="relative h-full rounded-full bg-gradient-to-r from-[#fe1e34] via-[#ff4757] to-[#22d3ee] shadow-[0_0_24px_rgba(254,30,52,0.95)]"
                 >
                   <motion.div
                     animate={{ x: ['-100%', '220%'] }}
@@ -1636,16 +1667,20 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                       whileHover={isOpen ? { scale: 1.06, y: -2 } : undefined}
                       whileTap={isOpen ? { scale: 0.95 } : undefined}
                       onClick={() => isOpen && scrollToCheckout()}
-                      className={`rounded-[11px] py-2 px-1 text-center backdrop-blur-md border font-mono transition-all ${
+                      style={{
+                        backdropFilter: 'blur(8px) saturate(150%)',
+                        WebkitBackdropFilter: 'blur(8px) saturate(150%)',
+                      }}
+                      className={`rounded-[11px] py-2 px-1 text-center border font-mono transition-all ${
                         isOpen
-                          ? 'bg-[#22d3ee]/18 border-[#22d3ee] text-[#fcfcfc] shadow-[0_0_18px_rgba(34,211,238,0.45),inset_0_1px_1px_rgba(255,255,255,0.4)] hover:bg-[#22d3ee]/28 cursor-pointer'
-                          : 'bg-white/[0.04] border-white/12 text-[#7c788a] opacity-70 cursor-default'
+                          ? 'bg-[#22d3ee]/10 border-[#22d3ee] text-[#fcfcfc] shadow-[0_0_20px_rgba(34,211,238,0.52),inset_0_1px_1.5px_rgba(255,255,255,0.48)] hover:bg-[#22d3ee]/22 cursor-pointer'
+                          : 'bg-white/[0.025] border-white/18 text-[#a7a3b8] opacity-80 cursor-default shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]'
                       }`}
                     >
                       <div className="text-[10px] font-bold">#{slot.slotNum}</div>
                       <div
                         className={`text-[8px] sm:text-[9px] uppercase tracking-tight font-extrabold mt-0.5 ${
-                          isOpen ? 'text-[#22d3ee]' : 'text-[#7c788a] line-through'
+                          isOpen ? 'text-[#22d3ee]' : 'text-[#a7a3b8] line-through'
                         }`}
                       >
                         {slot.label}
@@ -2130,7 +2165,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
           className="pointer-events-none absolute -inset-6 -z-10 overflow-hidden rounded-[44px] opacity-45 blur-[80px] bg-[conic-gradient(from_120deg_at_50%_50%,rgba(254,30,52,0.48)_0deg,rgba(99,102,241,0.34)_120deg,rgba(34,211,238,0.42)_240deg,rgba(254,30,52,0.48)_360deg)]"
         />
 
-        <div className="relative rounded-[26px] bg-[#0b0a12]/20 bg-gradient-to-br from-white/[0.08] via-[#0c0b14]/15 to-[#07070c]/24 backdrop-blur-md backdrop-saturate-125 border border-white/[0.24] shadow-[0_32px_100px_rgba(0,0,0,0.52),inset_0_1px_1px_rgba(255,255,255,0.34)] p-5 sm:p-9 lg:p-11 overflow-hidden">
+        <div className="relative rounded-[26px] bg-[#0b0a12]/20 bg-gradient-to-br from-white/[0.08] via-[#0c0b14]/15 to-[#07070c]/24 backdrop-blur-md backdrop-saturate-125 border border-white/[0.24] shadow-[0_32px_100px_rgba(0,0,0,0.52),inset_0_1px_1px_rgba(255,255,255,0.34)] p-4 sm:p-6 lg:p-7 overflow-hidden">
           {/* 1. Showroom RGB Neon Perimeter Side Lights (Live 60fps Drifting Edge Glow) */}
           <ShowroomEdgeGlowCanvas
             pulseBoostRef={formPulseBoostRef}
@@ -2249,150 +2284,35 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
               </div>
             </motion.div>
           ) : (
-            /* ================= SINGLE-PAGE GLASSMORPHIC "YOUR IDEA & INFO" + PAYPAL CHECKOUT ================= */
-            <div className="relative z-20 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10">
-              {/* Left 7 Columns: Frosted Glass & Neon "Your Idea & Info" Brief */}
-              <div className="lg:col-span-7 space-y-6">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-[#ff7b8a]">
-                    <Sparkles className="w-3.5 h-3.5 text-[#fe1e34]" />
-                    <span>DIRECT CHARACTER &amp; 3D SCULPTING BRIEF</span>
-                    <span className="text-white/30">·</span>
-                    <span className="text-[#22d3ee]">NO SIGN-UP REQUIRED</span>
-                  </div>
-                  <h2 className="font-display text-2xl sm:text-4xl font-extrabold uppercase tracking-tight text-[#fcfcfc]">
-                    <GlitchDecodeText
-                      text="YOUR CHARACTER & SCULPT IDEA"
-                      triggerKey={decodeCycle}
-                      reducedMotion={shouldReduceMotion}
-                    />
-                    <span className="text-[#fe1e34]">.</span>
-                  </h2>
-                </div>
-
-                {/* 1. Target Character / 3D Sculpting Deliverable */}
-                <div className="space-y-2.5">
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[#e2dfec]">
-                    1. Select Character or 3D Sculpting Deliverable *
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {CHARACTER_DELIVERABLE_PRESETS.map((preset) => {
-                      const active = selectedPresetId === preset.id;
-                      return (
-                        <motion.button
-                          key={preset.id}
-                          type="button"
-                          whileHover={{ scale: 1.015, y: -1 }}
-                          whileTap={{ scale: 0.985 }}
-                          onClick={() => {
-                            soundFX.playSelect();
-                            setSelectedPresetId(preset.id);
-                            triggerFormNeonPulse(0.75, true);
-                          }}
-                          className={`group relative overflow-hidden p-4 rounded-[16px] backdrop-blur-xl border text-left transition-all cursor-pointer ${
-                            active
-                              ? 'bg-gradient-to-br from-[#fe1e34]/25 via-[#fe1e34]/12 to-[#22d3ee]/10 border-[#fe1e34] shadow-[0_0_28px_rgba(254,30,52,0.32),inset_0_1px_1px_rgba(255,255,255,0.35)]'
-                              : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.16] hover:border-white/[0.32] shadow-[inset_0_1px_1px_rgba(255,255,255,0.16)]'
-                          }`}
-                        >
-                          {active && (
-                            <span
-                              aria-hidden="true"
-                              className="animate-neon-sweep pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/25 to-transparent"
-                            />
-                          )}
-                          <div className="relative z-10 flex items-center justify-between gap-2">
-                            <span className="font-display text-sm font-bold text-[#fcfcfc]">
-                              {preset.title}
-                            </span>
-                            {active && (
-                              <span className="w-4 h-4 rounded-full bg-[#fe1e34] shadow-[0_0_12px_#fe1e34] flex items-center justify-center shrink-0">
-                                <Check className="w-2.5 h-2.5 text-white" />
-                              </span>
-                            )}
-                          </div>
-                          <div className="relative z-10 flex items-center justify-between gap-2 mt-1.5">
-                            <span className="text-[10px] font-mono text-[#22d3ee]">
-                              {preset.format}
-                            </span>
-                            <span className="text-[9px] font-mono uppercase tracking-wider text-[#b8b4c7]">
-                              {preset.discipline}
-                            </span>
-                          </div>
-                        </motion.button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* 2. Your Character / Sculpt Idea (Frosted Glass Textarea with Neon Focus Ring) */}
-                <div className="space-y-2">
-                  <label
-                    htmlFor="bf-character-idea-input"
-                    className="block text-xs font-mono uppercase tracking-wider text-[#e2dfec]"
-                  >
-                    2. Describe Your Character or 3D Sculpt Idea *
-                  </label>
-                  <textarea
-                    ref={ideaTextareaRef}
-                    id="bf-character-idea-input"
-                    rows={4}
-                    value={characterIdea}
-                    onFocus={() => triggerFormNeonPulse(0.55, false)}
-                    onChange={(e) => {
-                      setCharacterIdea(e.target.value);
-                      if (formErrors.characterIdea) {
-                        setFormErrors((prev) => ({ ...prev, characterIdea: '' }));
-                      }
-                    }}
-                    placeholder="Describe your character or sculpture concept, pose, outfit, scale, or target use..."
-                    className="w-full px-4 py-3.5 rounded-[14px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#fe1e34] focus:bg-white/[0.09] focus:shadow-[0_0_26px_rgba(254,30,52,0.35),inset_0_1px_1px_rgba(255,255,255,0.28)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
+            /* ================= COMPACT SINGLE-SCREEN "YOUR IDEA & INFO" + PAYPAL CHECKOUT ================= */
+            <div className="relative z-20 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-start">
+              {/* Left 7 Columns: Compact Frosted Glass & Neon Brief */}
+              <div className="lg:col-span-7 space-y-4">
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-tight text-[#fcfcfc]">
+                  <GlitchDecodeText
+                    text="YOUR CHARACTER & SCULPT IDEA"
+                    triggerKey={decodeCycle}
+                    reducedMotion={shouldReduceMotion}
                   />
-                  {formErrors.characterIdea && (
-                    <span className="text-xs text-[#ff6b7b] block">
-                      {formErrors.characterIdea}
-                    </span>
-                  )}
-                </div>
+                  <span className="text-[#fe1e34]">.</span>
+                </h2>
 
-                {/* 3. Upload Reference Images / Sketches (Images Only, Multiple Supported) */}
+                {/* 1. Your Contact Info (First Step) */}
                 <div className="space-y-2">
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[#e2dfec]">
-                    3. Upload Reference Images or Sketches{' '}
-                    <span className="text-[#a8a4b8] normal-case">(Optional · Multiple Images)</span>
-                  </label>
-                  <ImageAttachmentUploader
-                    inputId="bf-image-upload-input"
-                    value={attachmentSummary}
-                    accentColor="cyan"
-                    multiple
-                    imagesOnly
-                    maxFiles={6}
-                    label="Upload character reference images or sketches"
-                    sublabel="PNG, JPG, WEBP, or GIF only · Up to 6 images"
-                    onChange={(summary, info) => {
-                      setAttachmentSummary(summary);
-                      setAttachmentInfo(info);
-                      triggerFormNeonPulse(0.85, false);
-                    }}
-                  />
-                </div>
-
-                {/* 4. Your Contact Info (Frosted Glass Inputs) */}
-                <div className="space-y-3">
-                  <span className="block text-xs font-mono uppercase tracking-wider text-[#e2dfec]">
-                    4. Your Contact Info *
+                  <span className="block text-[11px] font-mono uppercase tracking-wider text-[#e2dfec]">
+                    1. Your Contact Info *
                   </span>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label
                         htmlFor="bf-client-name"
-                        className="text-[11px] text-[#c7c3d4] block mb-1"
+                        className="text-[10px] text-[#c7c3d4] block mb-1"
                       >
                         Your Name *
                       </label>
                       <input
+                        ref={clientNameInputRef}
                         id="bf-client-name"
                         type="text"
                         value={clientName}
@@ -2404,10 +2324,10 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                           }
                         }}
                         placeholder="Your Name"
-                        className="w-full h-11 px-3.5 rounded-[12px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#fe1e34] focus:shadow-[0_0_20px_rgba(254,30,52,0.3)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
+                        className="w-full h-10 px-3 rounded-[10px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#fe1e34] focus:shadow-[0_0_20px_rgba(254,30,52,0.3)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
                       />
                       {formErrors.clientName && (
-                        <span className="text-[11px] text-[#ff6b7b] mt-1 block">
+                        <span className="text-[10px] text-[#ff6b7b] mt-0.5 block">
                           {formErrors.clientName}
                         </span>
                       )}
@@ -2416,7 +2336,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                     <div>
                       <label
                         htmlFor="bf-client-email"
-                        className="text-[11px] text-[#c7c3d4] block mb-1"
+                        className="text-[10px] text-[#c7c3d4] block mb-1"
                       >
                         Email Address *
                       </label>
@@ -2432,10 +2352,10 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                           }
                         }}
                         placeholder="you@domain.com"
-                        className="w-full h-11 px-3.5 rounded-[12px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#fe1e34] focus:shadow-[0_0_20px_rgba(254,30,52,0.3)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
+                        className="w-full h-10 px-3 rounded-[10px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#fe1e34] focus:shadow-[0_0_20px_rgba(254,30,52,0.3)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
                       />
                       {formErrors.clientEmail && (
-                        <span className="text-[11px] text-[#ff6b7b] mt-1 block">
+                        <span className="text-[10px] text-[#ff6b7b] mt-0.5 block">
                           {formErrors.clientEmail}
                         </span>
                       )}
@@ -2444,9 +2364,9 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                     <div>
                       <label
                         htmlFor="bf-client-handle"
-                        className="text-[11px] text-[#c7c3d4] block mb-1"
+                        className="text-[10px] text-[#c7c3d4] block mb-1"
                       >
-                        Discord / WhatsApp (Optional)
+                        Discord / WhatsApp
                       </label>
                       <input
                         id="bf-client-handle"
@@ -2455,204 +2375,250 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                         onFocus={() => triggerFormNeonPulse(0.45, false)}
                         onChange={(e) => setClientHandle(e.target.value)}
                         placeholder="@handle or phone"
-                        className="w-full h-11 px-3.5 rounded-[12px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#22d3ee] focus:shadow-[0_0_20px_rgba(34,211,238,0.3)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
+                        className="w-full h-10 px-3 rounded-[10px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#22d3ee] focus:shadow-[0_0_20px_rgba(34,211,238,0.3)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all"
                       />
                     </div>
                   </div>
 
-                  <label className="flex items-center gap-2.5 text-xs text-[#d4d1de] cursor-pointer pt-1">
+                  <label className="flex items-center gap-2 text-[11px] text-[#d4d1de] cursor-pointer pt-0.5">
                     <input
                       type="checkbox"
                       checked={requiresNda}
                       onChange={(e) => setRequiresNda(e.target.checked)}
-                      className="w-4 h-4 rounded accent-[#fe1e34]"
+                      className="w-3.5 h-3.5 rounded accent-[#fe1e34]"
                     />
-                    <Shield className="w-3.5 h-3.5 text-[#22d3ee] shrink-0" />
-                    <span>Keep my character &amp; 3D sculpting project private under mutual NDA</span>
+                    <Shield className="w-3 h-3 text-[#22d3ee] shrink-0" />
+                    <span>Keep my project private under mutual NDA</span>
                   </label>
+                </div>
+
+                {/* 2. Compact Deliverable Selector */}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-mono uppercase tracking-wider text-[#e2dfec]">
+                    2. Deliverable Type *
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {CHARACTER_DELIVERABLE_PRESETS.map((preset) => {
+                      const active = selectedPresetId === preset.id;
+                      return (
+                        <motion.button
+                          key={preset.id}
+                          type="button"
+                          whileHover={{ scale: 1.015 }}
+                          whileTap={{ scale: 0.985 }}
+                          onClick={() => {
+                            soundFX.playSelect();
+                            setSelectedPresetId(preset.id);
+                            triggerFormNeonPulse(0.75, true);
+                          }}
+                          className={`group relative overflow-hidden px-3 py-2.5 rounded-[11px] backdrop-blur-xl border text-left transition-all cursor-pointer ${
+                            active
+                              ? 'bg-gradient-to-br from-[#fe1e34]/25 via-[#fe1e34]/12 to-[#22d3ee]/10 border-[#fe1e34] shadow-[0_0_20px_rgba(254,30,52,0.28),inset_0_1px_1px_rgba(255,255,255,0.35)]'
+                              : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.16] hover:border-white/[0.32]'
+                          }`}
+                        >
+                          <div className="relative z-10 flex items-center justify-between gap-2">
+                            <span className="font-display text-[13px] font-bold text-[#fcfcfc] leading-snug">
+                              {preset.title}
+                            </span>
+                            {active && (
+                              <span className="w-4 h-4 rounded-full bg-[#fe1e34] shadow-[0_0_10px_#fe1e34] flex items-center justify-center shrink-0">
+                                <Check className="w-2.5 h-2.5 text-white" />
+                              </span>
+                            )}
+                          </div>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Idea Description + Inline Compact Multi-Image Upload Button */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+                    <label
+                      htmlFor="bf-character-idea-input"
+                      className="text-[10px] sm:text-[11px] font-mono uppercase tracking-normal sm:tracking-wider text-[#e2dfec] whitespace-nowrap shrink-0"
+                    >
+                      3. Describe Your Idea *
+                    </label>
+                    <ImageAttachmentUploader
+                      inputId="bf-image-upload-input"
+                      value={attachmentSummary}
+                      accentColor="cyan"
+                      multiple
+                      imagesOnly
+                      inlineButton
+                      maxFiles={6}
+                      onChange={(summary, info) => {
+                        setAttachmentSummary(summary);
+                        setAttachmentInfo(info);
+                        triggerFormNeonPulse(0.85, false);
+                      }}
+                    />
+                  </div>
+                  <textarea
+                    ref={ideaTextareaRef}
+                    id="bf-character-idea-input"
+                    rows={3}
+                    value={characterIdea}
+                    onFocus={() => triggerFormNeonPulse(0.55, false)}
+                    onChange={(e) => {
+                      setCharacterIdea(e.target.value);
+                      if (formErrors.characterIdea) {
+                        setFormErrors((prev) => ({ ...prev, characterIdea: '' }));
+                      }
+                    }}
+                    placeholder="Describe your character or sculpture concept, pose, outfit, scale, or target use..."
+                    className="w-full px-3.5 py-2.5 rounded-[12px] bg-white/[0.06] backdrop-blur-xl border border-white/[0.2] focus:border-[#fe1e34] focus:bg-white/[0.09] focus:shadow-[0_0_24px_rgba(254,30,52,0.32),inset_0_1px_1px_rgba(255,255,255,0.28)] text-sm text-[#fcfcfc] placeholder-[#9e9ab0] focus:outline-none transition-all resize-none"
+                  />
+                  {formErrors.characterIdea && (
+                    <span className="text-[11px] text-[#ff6b7b] block">
+                      {formErrors.characterIdea}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* Right 5 Columns: Frosted Glass Checkout Summary + Code BF60 + PayPal Sandbox Guest Checkout */}
-              <div className="lg:col-span-5 relative flex flex-col justify-between rounded-[22px] bg-white/[0.04] bg-gradient-to-b from-white/[0.09] via-[#0e0d18]/22 to-black/28 backdrop-blur-md border border-white/[0.22] p-5 sm:p-7 space-y-6 shadow-[0_20px_60px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]">
-                <div className="space-y-5">
-                  {/* Live 2/5 Slots Left Urgency Header inside Checkout */}
-                  <div className="rounded-[14px] bg-[#fe1e34]/15 backdrop-blur-md border border-[#fe1e34]/50 p-3.5 space-y-2 shadow-[0_0_24px_rgba(254,30,52,0.2)]">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-[#ff8593] font-extrabold uppercase">
-                        ⚡ {REMAINING_OFFER_SLOTS}/{TOTAL_OFFER_SLOTS} SLOTS LEFT
-                      </span>
-                      <span className="text-[#22d3ee] font-bold">ENDS NOV 30</span>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-black/60 overflow-hidden">
-                      <motion.div
-                        initial={{ width: '0%' }}
-                        whileInView={{ width: '60%' }}
-                        viewport={{ once: true }}
-                        transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
-                        className="h-full rounded-full bg-gradient-to-r from-[#fe1e34] to-[#22d3ee] shadow-[0_0_12px_#fe1e34]"
-                      />
-                    </div>
+              {/* Right 5 Columns: Compact Checkout Summary + PayPal Button Snugly Below Price */}
+              <div className="lg:col-span-5 relative flex flex-col justify-start rounded-[20px] bg-white/[0.04] bg-gradient-to-b from-white/[0.09] via-[#0e0d18]/22 to-black/28 backdrop-blur-md border border-white/[0.22] p-4 sm:p-5 space-y-4 shadow-[0_20px_60px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]">
+                {/* Live 2/5 Slots Left Urgency Header inside Checkout */}
+                <div className="rounded-[12px] bg-[#fe1e34]/15 backdrop-blur-md border border-[#fe1e34]/50 p-2.5 space-y-1.5 shadow-[0_0_20px_rgba(254,30,52,0.18)]">
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-[#ff8593] font-extrabold uppercase">
+                      ⚡ {REMAINING_OFFER_SLOTS}/{TOTAL_OFFER_SLOTS} SLOTS LEFT
+                    </span>
+                    <span className="text-[#22d3ee] font-bold">ENDS NOV 30</span>
                   </div>
+                  <div className="h-1.5 w-full rounded-full bg-black/60 overflow-hidden">
+                    <motion.div
+                      initial={{ width: '0%' }}
+                      whileInView={{ width: '60%' }}
+                      viewport={{ once: true }}
+                      transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+                      className="h-full rounded-full bg-gradient-to-r from-[#fe1e34] to-[#22d3ee] shadow-[0_0_12px_#fe1e34]"
+                    />
+                  </div>
+                </div>
 
-                  {/* Redeemable Code BF60 Input */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <label
-                        htmlFor="bf-promo-code-input"
-                        className="font-mono uppercase tracking-wider text-[#e2dfec]"
-                      >
-                        Redeemable Code
-                      </label>
-                      {appliedPromo ? (
-                        <button
-                          type="button"
-                          onClick={handleClearPromoCode}
-                          className="text-[11px] font-mono text-[#ff7b8a] hover:underline cursor-pointer"
-                        >
-                          Remove Code ({appliedPromo})
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleApplyPromoCode('BF60')}
-                          className="text-[11px] font-mono text-[#22d3ee] hover:underline cursor-pointer"
-                        >
-                          Apply BF60 (60% OFF)
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <input
-                          id="bf-promo-code-input"
-                          type="text"
-                          value={promoInput}
-                          onChange={(e) => handlePromoInputChange(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleApplyPromoCode();
-                            }
-                          }}
-                          placeholder="Enter code (e.g. BF60)"
-                          className="w-full h-11 pl-3.5 pr-9 rounded-[12px] bg-white/[0.07] backdrop-blur-xl border border-white/25 font-mono text-sm font-bold uppercase tracking-widest text-[#22d3ee] focus:outline-none focus:border-[#22d3ee] focus:shadow-[0_0_18px_rgba(34,211,238,0.35)]"
-                        />
-                        {promoInput.length > 0 && (
-                          <button
-                            type="button"
-                            aria-label="Remove promo code"
-                            data-testid="bf-clear-promo-btn"
-                            onClick={handleClearPromoCode}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#9e9ab0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                      <motion.button
+                {/* Redeemable Code BF60 Input */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label
+                      htmlFor="bf-promo-code-input"
+                      className="font-mono uppercase tracking-wider text-[#e2dfec]"
+                    >
+                      Redeemable Code
+                    </label>
+                    {appliedPromo ? (
+                      <button
                         type="button"
-                        whileHover={{ scale: 1.03 }}
-                        whileTap={{ scale: 0.96 }}
-                        data-testid="bf-apply-promo-btn"
-                        onClick={() => handleApplyPromoCode()}
-                        className="px-4 h-11 rounded-[12px] bg-[#22d3ee] hover:bg-[#3ce0f7] text-[#061317] font-mono text-xs font-extrabold uppercase tracking-wider shadow-[0_0_20px_rgba(34,211,238,0.4)] transition-all cursor-pointer"
+                        onClick={handleClearPromoCode}
+                        className="text-[10px] font-mono text-[#ff7b8a] hover:underline cursor-pointer"
                       >
-                        Apply
-                      </motion.button>
-                    </div>
-
-                    {promoError ? (
-                      <p className="text-xs text-[#ff6b7b] font-medium">{promoError}</p>
+                        Remove ({appliedPromo})
+                      </button>
                     ) : (
-                      <p
-                        className={`text-xs flex items-center gap-1.5 ${
-                          isDiscountActive ? 'text-emerald-300' : 'text-[#b8b4c7]'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => handleApplyPromoCode('BF60')}
+                        className="text-[10px] font-mono text-[#22d3ee] hover:underline cursor-pointer"
                       >
-                        {isDiscountActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                        <span>{promoMessage}</span>
-                      </p>
+                        Apply BF60 (60% OFF)
+                      </button>
                     )}
                   </div>
 
-                  {/* Frosted Price Breakdown */}
-                  <div className="rounded-[16px] bg-white/[0.05] backdrop-blur-md border border-white/15 p-4 space-y-2.5 text-xs font-mono shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]">
-                    <div className="flex justify-between text-[#d4d1de]">
-                      <span>Custom 3D Character / Sculpt</span>
-                      <span className="tabular-nums">${formatUsdFixed(originalPrice)}</span>
-                    </div>
-                    <div className="flex justify-between text-[#d4d1de]">
-                      <span>2 Revision Rounds + Commercial Rights</span>
-                      <span className="text-emerald-300">INCLUDED</span>
-                    </div>
-                    {isDiscountActive && appliedPromo && (
-                      <div className="flex justify-between text-[#22d3ee] font-bold">
-                        <span>
-                          Discount Code ({appliedPromo} · {discountPercent}% OFF)
-                        </span>
-                        <span className="tabular-nums">-${formatUsdFixed(savingsAmount)}</span>
-                      </div>
-                    )}
-                    <div className="pt-3 border-t border-white/15 flex items-baseline justify-between">
-                      <span className="text-sm font-bold text-[#fcfcfc]">TOTAL</span>
-                      <div className="text-right">
-                        <span
-                          data-testid="bf-checkout-total"
-                          className="font-display text-3xl font-normal px-0 ml-0 mr-[33px] text-[#fcfcfc] tabular-nums"
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        id="bf-promo-code-input"
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => handlePromoInputChange(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyPromoCode();
+                          }
+                        }}
+                        placeholder="Enter code (e.g. BF60)"
+                        className="w-full h-10 pl-3 pr-8 rounded-[10px] bg-white/[0.07] backdrop-blur-xl border border-white/25 font-mono text-sm font-bold uppercase tracking-widest text-[#22d3ee] focus:outline-none focus:border-[#22d3ee] focus:shadow-[0_0_18px_rgba(34,211,238,0.35)]"
+                      />
+                      {promoInput.length > 0 && (
+                        <button
+                          type="button"
+                          aria-label="Remove promo code"
+                          data-testid="bf-clear-promo-btn"
+                          onClick={handleClearPromoCode}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#9e9ab0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                         >
-                          ${formatUsdFixed(activePrice)}
-                        </span>
-                        <span className="text-[10px] text-[#b8b4c7] block">USD</span>
-                      </div>
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.96 }}
+                      data-testid="bf-apply-promo-btn"
+                      onClick={() => handleApplyPromoCode()}
+                      className="px-3.5 h-10 rounded-[10px] bg-[#22d3ee] hover:bg-[#3ce0f7] text-[#061317] font-mono text-xs font-extrabold uppercase tracking-wider shadow-[0_0_18px_rgba(34,211,238,0.38)] transition-all cursor-pointer"
+                    >
+                      Apply
+                    </motion.button>
                   </div>
 
-                  {attachmentInfo?.previewDataUrl && (
-                    <div className="flex items-center gap-3 p-2.5 rounded-[12px] bg-white/[0.06] border border-white/15">
-                      {attachmentInfo.items && attachmentInfo.items.length > 1 ? (
-                        <div className="flex -space-x-2 shrink-0">
-                          {attachmentInfo.items.slice(0, 3).map((item) => (
-                            <img
-                              key={item.id}
-                              src={item.previewDataUrl}
-                              alt={item.fileName}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-9 h-9 rounded-lg object-cover border border-white/30 bg-[#0c0b12]"
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <img
-                          src={attachmentInfo.previewDataUrl}
-                          alt={attachmentInfo.fileName}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-10 h-10 rounded-lg object-cover border border-white/20 shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <span className="text-[10px] font-mono uppercase text-emerald-300 block">
-                          {attachmentInfo.items && attachmentInfo.items.length > 1
-                            ? `${attachmentInfo.items.length} Reference Images Attached`
-                            : 'Reference Image Attached'}
-                        </span>
-                        <span className="text-xs text-[#fcfcfc] truncate block">
-                          {attachmentInfo.items && attachmentInfo.items.length > 1
-                            ? attachmentInfo.items.map((i) => i.fileName).join(', ')
-                            : attachmentInfo.fileName}
-                        </span>
-                      </div>
-                    </div>
+                  {promoError ? (
+                    <p className="text-[11px] text-[#ff6b7b] font-medium">{promoError}</p>
+                  ) : (
+                    <p
+                      className={`text-[11px] flex items-center gap-1.5 ${
+                        isDiscountActive ? 'text-emerald-300' : 'text-[#b8b4c7]'
+                      }`}
+                    >
+                      {isDiscountActive && <Check className="w-3 h-3 shrink-0" />}
+                      <span className="truncate">{promoMessage}</span>
+                    </p>
                   )}
                 </div>
 
-                {/* PayPal Official Checkout Button */}
-                <div className="space-y-3 pt-2 flex flex-col items-center">
+                {/* Frosted Price Breakdown */}
+                <div className="rounded-[14px] bg-white/[0.05] backdrop-blur-md border border-white/15 p-3.5 space-y-2 text-xs font-mono shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]">
+                  <div className="flex justify-between text-[#d4d1de]">
+                    <span>Custom 3D Character / Sculpt</span>
+                    <span className="tabular-nums">${formatUsdFixed(originalPrice)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#d4d1de]">
+                    <span>2 Revisions + Commercial Rights</span>
+                    <span className="text-emerald-300">INCLUDED</span>
+                  </div>
+                  {isDiscountActive && appliedPromo && (
+                    <div className="flex justify-between text-[#22d3ee] font-bold">
+                      <span>
+                        Discount ({appliedPromo} · {discountPercent}% OFF)
+                      </span>
+                      <span className="tabular-nums">-${formatUsdFixed(savingsAmount)}</span>
+                    </div>
+                  )}
+                  <div className="pt-2.5 border-t border-white/15 flex items-baseline justify-between">
+                    <span className="text-sm font-bold text-[#fcfcfc]">TOTAL</span>
+                    <div className="text-right">
+                      <span
+                        data-testid="bf-checkout-total"
+                        className="font-display text-3xl font-normal px-0 ml-0 mr-[33px] text-[#fcfcfc] tabular-nums"
+                      >
+                        ${formatUsdFixed(activePrice)}
+                      </span>
+                      <span className="text-[10px] text-[#b8b4c7] block">USD</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* PayPal Official Checkout Button — Positioned Snugly Below Total */}
+                <div className="space-y-2 pt-0.5 flex flex-col items-center">
                   {checkoutError && (
-                    <div className="w-full p-3 rounded-[10px] bg-[#fe1e34]/20 border border-[#fe1e34]/60 text-xs text-[#ff8593]">
+                    <div className="w-full p-2.5 rounded-[10px] bg-[#fe1e34]/20 border border-[#fe1e34]/60 text-xs text-[#ff8593]">
                       {checkoutError}
                     </div>
                   )}
@@ -2677,7 +2643,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                     </span>
                   </motion.button>
 
-                  <div className="pt-1 flex items-center justify-center gap-1.5 text-[10px] font-mono text-[#c4c0cf] text-center">
+                  <div className="flex items-center justify-center gap-1.5 text-[10px] font-mono text-[#c4c0cf] text-center">
                     <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
                     <span className="truncate">
                       Secure PayPal &amp; Debit/Credit Card Checkout

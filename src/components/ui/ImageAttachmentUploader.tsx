@@ -29,6 +29,7 @@ interface ImageAttachmentUploaderProps {
   label?: string;
   sublabel?: string;
   compact?: boolean;
+  inlineButton?: boolean;
   accentColor?: 'red' | 'cyan';
   inputId?: string;
   multiple?: boolean;
@@ -56,6 +57,7 @@ export const ImageAttachmentUploader: React.FC<ImageAttachmentUploaderProps> = (
   label = 'Upload Reference Image, Sketch, or 3D File',
   sublabel = 'PNG, JPG, WEBP, GIF, STL, STEP, OBJ, FBX, PDF or ZIP',
   compact = false,
+  inlineButton = false,
   accentColor = 'cyan',
   inputId,
   multiple = false,
@@ -310,6 +312,76 @@ export const ImageAttachmentUploader: React.FC<ImageAttachmentUploaderProps> = (
       : 'border-white/[0.2] hover:border-[#22d3ee]/80';
 
   const hasMultiImages = multiple && uploadedItems.length > 0;
+
+  if (inlineButton) {
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+        <input
+          ref={fileInputRef}
+          id={inputId}
+          type="file"
+          multiple={multiple}
+          accept={acceptAttr}
+          className="hidden"
+          onChange={(e) => handleFiles(e.target.files)}
+        />
+
+        <button
+          type="button"
+          disabled={isProcessing || (multiple && uploadedItems.length >= maxFiles)}
+          onMouseEnter={() => soundFX.playHover()}
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-[10px] bg-white/[0.07] hover:bg-[#22d3ee]/20 border border-white/20 hover:border-[#22d3ee]/70 text-[10px] sm:text-[11px] font-mono uppercase tracking-normal sm:tracking-wider text-[#e2dfec] hover:text-white transition-all cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+        >
+          <ImageIcon className="w-3.5 h-3.5 text-[#22d3ee] shrink-0" />
+          <span>
+            {isProcessing
+              ? 'Processing...'
+              : uploadedItems.length > 0
+              ? `Add (${uploadedItems.length}/${maxFiles})`
+              : 'Attach Images'}
+          </span>
+        </button>
+
+        {uploadedItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {uploadedItems.map((item) => (
+              <div
+                key={item.id}
+                className="relative group w-8 h-8 rounded-[8px] overflow-hidden border border-white/25 bg-black/50 shrink-0"
+                title={item.fileName}
+              >
+                <img
+                  src={item.previewDataUrl}
+                  alt={item.fileName}
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRemoveItem(item.id)}
+                  aria-label={`Remove ${item.fileName}`}
+                  className="absolute inset-0 bg-black/65 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={handleClear}
+              className="text-[10px] font-mono text-[#ff7b8a] hover:underline px-1 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        {uploadError && (
+          <span className="text-[10px] font-mono text-[#ff7b8a] w-full">{uploadError}</span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="w-full space-y-2">

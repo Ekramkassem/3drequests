@@ -2,7 +2,6 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
@@ -111,9 +110,21 @@ async function verifyStudioAdminBearer(
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  app.set('trust proxy', 1);
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    const { clientId, clientSecret, mode } = resolvePayPalConfig();
+    res.json({
+      ok: true,
+      env: process.env.NODE_ENV || 'development',
+      paypalMode: mode,
+      paypalConfigured: Boolean(clientId && clientSecret),
+      gmailRelayActive: Boolean(relayState.accessToken),
+    });
+  });
 
   // 1. Public/Admin status check (never exposes the raw access token)
   app.get('/api/gmail-relay/status', (_req, res) => {
@@ -389,15 +400,15 @@ async function startServer() {
   function resolvePayPalConfig() {
     const localEnv = readLocalEnvOverrides();
     const clientId =
-      localEnv.PAYPAL_CLIENT_ID ||
       process.env.PAYPAL_CLIENT_ID?.trim() ||
       process.env.VITE_PAYPAL_CLIENT_ID?.trim() ||
+      localEnv.PAYPAL_CLIENT_ID ||
       PAYPAL_DEFAULT_CLIENT_ID;
     const clientSecret =
-      localEnv.PAYPAL_CLIENT_SECRET || process.env.PAYPAL_CLIENT_SECRET?.trim() || '';
+      process.env.PAYPAL_CLIENT_SECRET?.trim() || localEnv.PAYPAL_CLIENT_SECRET || '';
     const mode = (
-      localEnv.PAYPAL_MODE ||
       process.env.PAYPAL_MODE?.trim() ||
+      localEnv.PAYPAL_MODE ||
       'live'
     ).toLowerCase();
     return { clientId, clientSecret, mode };
@@ -655,21 +666,39 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*all', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distPath = fs.existsSync(path.join(__dirname, 'dist'))
+      ? path.join(__dirname, 'dist')
+      : path.join(process.cwd(), 'dist');
+    app.use(
+      express.static(distPath, {
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ ok: false, error: 'API route not found.' });
+        return;
+      }
+      res.sendFile(path.join(distPath, 'index.html'), (err) => {
+        if (err) next(err);
+      });
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`3D Requests Studio server running on http://localhost:${PORT}`);
+    console.log(`3D Requests Studio server running on port ${PORT}`);
   });
 }
 

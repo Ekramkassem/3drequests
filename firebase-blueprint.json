@@ -328,6 +328,11 @@
           "type": "string",
           "maxLength": 240
         },
+        "fileAttachmentDataUrl": {
+          "type": "string",
+          "description": "Optional compressed base64 image data URL uploaded with the client request.",
+          "maxLength": 260000
+        },
         "requiresNda": {
           "type": "boolean"
         },

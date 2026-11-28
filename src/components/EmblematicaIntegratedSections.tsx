@@ -9,6 +9,7 @@ import {
 } from 'framer-motion';
 import { PageType, PortfolioCategory } from '../types.ts';
 import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
+import { resolveCrmSectorHeroImage } from '../utils/portfolioCmsMath.ts';
 import {
   computeHeroParallaxSplit,
   computeWordIllumination,
@@ -23,6 +24,7 @@ import {
 } from '../data/studioData.ts';
 import { soundFX } from '../utils/soundFX.ts';
 import { ArrowUpRight, X, Check, Sparkles, RotateCcw, ArrowLeft, Layers } from 'lucide-react';
+import { ImageAttachmentUploader } from './ui/ImageAttachmentUploader.tsx';
 
 const DESIGNER_LOGO_IMAGE =
   'https://cdn.prod.website-files.com/673baf427ea09334b3368b57/673bb65c24264ec64360f41f_logo%20%D9%81%D9%82%D8%B4.png';
@@ -183,6 +185,8 @@ interface WhatWeDoCardData {
   badgeBg: string;
   badgeText: string;
   image: string;
+  sectorCandidates: string[];
+  fallbackSectorIndex: number;
   imageAlt: string;
   hasSpecOverlay?: boolean;
 }
@@ -203,6 +207,8 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     badgeBg: '#fe1e34',
     badgeText: '#FFFFFF',
     image: SYNTHESIZER_IMAGE,
+    sectorCandidates: ['product', 'industrial'],
+    fallbackSectorIndex: 0,
     imageAlt: 'Aura-1 tactile aluminum synthesizer CAD and product visualization',
   },
   {
@@ -220,6 +226,8 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     badgeBg: '#080808',
     badgeText: '#FFFFFF',
     image: LATTICE_IMAGE,
+    sectorCandidates: ['3dprint', 'prototyping', 'print'],
+    fallbackSectorIndex: 4,
     imageAlt: 'Biomorphic cellular SLA 3D printed lattice prototype',
   },
   {
@@ -237,6 +245,8 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     badgeBg: '#fe1e34',
     badgeText: '#FFFFFF',
     image: CHARACTER_BUST_IMAGE,
+    sectorCandidates: ['character', 'sculpt'],
+    fallbackSectorIndex: 1,
     imageAlt: 'Etherea cybernetic sculptural character bust in smoked glass and 24k gold',
     hasSpecOverlay: true,
   },
@@ -255,6 +265,8 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     badgeBg: '#080808',
     badgeText: '#FCFCFC',
     image: CHRONO_ORB_IMAGE,
+    sectorCandidates: ['game-assets', 'architecture'],
+    fallbackSectorIndex: 3,
     imageAlt: 'Chrono-Core mechanical bronze hero relic with glowing quartz core',
   },
   {
@@ -272,6 +284,8 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     badgeBg: '#e2b17a',
     badgeText: '#080808',
     image: LIQUID_CHROME_IMAGE,
+    sectorCandidates: ['animation', 'motion', 'cgi'],
+    fallbackSectorIndex: 5,
     imageAlt: 'Kinetic liquid chrome ribbon and refractive glass motion study',
   },
 ];
@@ -338,7 +352,8 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
   onRequestClick,
 }) => {
   const shouldReduceMotion = !!useReducedMotion();
-  const { publishedSectors, publishedProjects } = usePortfolioCms();
+  const { publishedSectors, publishedProjects, defaultRecipientEmail, submitClientRequest } =
+    usePortfolioCms();
 
   const [activeHeroSectorId, setActiveHeroSectorId] = useState<string | null>(null);
   const [isDesktopLayout, setIsDesktopLayout] = useState<boolean>(() =>
@@ -353,6 +368,8 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
   const [briefName, setBriefName] = useState<string>('');
   const [briefEmail, setBriefEmail] = useState<string>('');
   const [briefNotes, setBriefNotes] = useState<string>('');
+  const [briefAttachmentName, setBriefAttachmentName] = useState<string>('');
+  const [briefAttachmentDataUrl, setBriefAttachmentDataUrl] = useState<string>('');
   const [briefError, setBriefError] = useState<string>('');
   const [briefSubmitted, setBriefSubmitted] = useState<boolean>(false);
 
@@ -384,6 +401,21 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
       };
     });
   }, [publishedSectors, publishedProjects]);
+
+  const liveWhatWeDoCards = useMemo(
+    () =>
+      WHAT_WE_DO_CARDS.map((card) => ({
+        ...card,
+        image: resolveCrmSectorHeroImage(
+          publishedSectors,
+          publishedProjects,
+          card.sectorCandidates,
+          card.image,
+          card.fallbackSectorIndex
+        ),
+      })),
+    [publishedSectors, publishedProjects]
+  );
 
   const cancelHoverClose = useCallback(() => {
     if (hoverCloseTimerRef.current !== null) {
@@ -575,13 +607,35 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
     });
   };
 
-  const handleBriefSubmit = (e: React.FormEvent) => {
+  const handleBriefSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!briefName.trim() || !briefEmail.trim() || !briefEmail.includes('@')) {
       setBriefError('Please enter your name and a valid email address.');
       return;
     }
     setBriefError('');
+    const refCode = `REQ-${Math.floor(100000 + Math.random() * 900000)}`;
+    const cleanDescription =
+      briefNotes.trim().length >= 15
+        ? briefNotes.trim()
+        : `${briefNotes.trim() || 'Direct commission request'} — ${selectedServiceForBrief} inquiry submitted from studio showcase.`;
+
+    await submitClientRequest({
+      referenceCode: refCode,
+      source: 'request-modal',
+      sectorId: 'product',
+      sectorLabel: selectedServiceForBrief,
+      projectType: selectedServiceForBrief,
+      budgetRange: 'Custom Studio Quote',
+      desiredTimeline: 'Standard Sprint',
+      projectDescription: cleanDescription,
+      fileAttachmentName: briefAttachmentName || undefined,
+      fileAttachmentDataUrl: briefAttachmentDataUrl || undefined,
+      requiresNda: true,
+      name: briefName.trim(),
+      email: briefEmail.trim(),
+      recipientEmail: defaultRecipientEmail,
+    });
     setBriefSubmitted(true);
   };
 
@@ -650,9 +704,9 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
             opacity: Math.max(0, 1 - heroSplit.splitProgress * 2.4),
             transform: `translate3d(0, ${-heroSplit.splitProgress * 90}px, 0)`,
           }}
-          className="relative z-30 pt-16 sm:pt-20 md:pt-20 px-5 sm:px-6 text-center pointer-events-none max-w-3xl mx-auto"
+          className="relative z-30 pt-20 sm:pt-22 md:pt-20 px-4 sm:px-6 text-center pointer-events-none max-w-3xl mx-auto"
         >
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.08] text-[10px] font-mono uppercase tracking-[0.2em] text-[#d4d2d2] mb-3">
+          <div className="inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.08] text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.14em] sm:tracking-[0.2em] text-[#d4d2d2] mb-3 leading-snug">
             <span className="text-[#fe1e34] font-bold">00 //</span>
             <span>BESPOKE 3D MODELING · STEP CAD · WATERTIGHT STL · 8K LOOKDEV</span>
           </div>
@@ -945,7 +999,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
 
           {/* Center Pinned Overlapping 3D Tilted Cards Stage */}
           <div className="relative flex-1 flex items-center justify-center my-auto w-full max-w-[1100px] mx-auto">
-            {WHAT_WE_DO_CARDS.map((card, idx) => {
+            {liveWhatWeDoCards.map((card, idx) => {
               const cardTf = stackState.cards[idx] || {
                 translateXvw: 0,
                 translateYpx: 0,
@@ -1017,7 +1071,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
 
                     {/* Right 5 Columns: Portfolio Render */}
                     <div className="hidden md:flex md:col-span-5 h-full relative items-center justify-end z-10 min-h-0">
-                      <div className="relative w-full h-[320px] lg:h-[340px] rounded-[18px] overflow-hidden border border-black/15 shadow-2xl">
+                      <div className="relative w-full h-[320px] lg:h-[340px] rounded-[18px] overflow-hidden border border-black/15 bg-[#121118] shadow-2xl">
                         <img
                           src={card.image}
                           alt={card.imageAlt}
@@ -1046,7 +1100,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
 
           {/* Stepper Pills */}
           <div className="flex flex-wrap items-center justify-center gap-2 z-30">
-            {WHAT_WE_DO_CARDS.map((c, idx) => (
+            {liveWhatWeDoCards.map((c, idx) => (
               <button
                 key={c.num}
                 type="button"
@@ -1207,7 +1261,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
             <div
               ref={designerStageRef}
               data-designer-stage="true"
-              className="lg:col-span-9 [container-type:inline-size] relative w-full min-h-[390px] sm:min-h-[530px] md:min-h-[630px] lg:min-h-[700px] bg-transparent border-0 shadow-none rounded-none overflow-visible flex flex-col justify-between select-none"
+              className="lg:col-span-9 [container-type:inline-size] relative w-full min-h-[320px] sm:min-h-[530px] md:min-h-[630px] lg:min-h-[700px] bg-transparent border-0 shadow-none rounded-none overflow-visible flex flex-col justify-between select-none"
             >
               {/* Top-Left Brand Monogram Logo + Typed Name (1.5x Scaled) */}
               <div className="relative z-30 pt-2">
@@ -1228,7 +1282,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
                   />
                   <div
                     data-designer-name="true"
-                    className="mt-[1.8cqi] text-[3.55cqi] font-light tracking-[0.16em] text-[#FCFCFC]/95 uppercase whitespace-nowrap leading-none drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                    className="mt-[1.8cqi] text-[3.55cqi] font-bold tracking-[0.16em] text-[#FCFCFC]/95 uppercase whitespace-nowrap leading-none drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
                   >
                     {DESIGNER_NAME.split('').map((char, idx) => {
                       const isTyped = idx < designerScrollAnim.typedNameCount;
@@ -1239,7 +1293,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
                             opacity: isTyped ? 1 : 0,
                             transform: isTyped ? 'translateY(0px)' : 'translateY(6px)',
                           }}
-                          className="inline-block transition-all duration-150 ease-out"
+                          className="inline-block font-bold transition-all duration-150 ease-out"
                         >
                           {char === ' ' ? '\u00A0' : char}
                         </span>
@@ -1496,6 +1550,22 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
                     onChange={(e) => setBriefNotes(e.target.value)}
                     placeholder="Describe your product, 3D print dimensions, target format (.STEP, .STL, .FBX)..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#080808] border border-[#262525] text-xs font-medium text-white focus:outline-none focus:border-[#fe1e34]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-[#b5b2b2] mb-1">
+                    UPLOAD REFERENCE IMAGE OR SKETCH (OPTIONAL)
+                  </label>
+                  <ImageAttachmentUploader
+                    value={briefAttachmentName}
+                    compact={true}
+                    accentColor="red"
+                    label="Upload concept art, photo, or 3D file"
+                    onChange={(summaryName, info) => {
+                      setBriefAttachmentName(summaryName);
+                      setBriefAttachmentDataUrl(info?.previewDataUrl || '');
+                    }}
                   />
                 </div>
 

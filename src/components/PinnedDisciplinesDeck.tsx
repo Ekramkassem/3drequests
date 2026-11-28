@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import {
   SYNTHESIZER_IMAGE,
   CHARACTER_BUST_IMAGE,
@@ -8,6 +8,8 @@ import {
   PAVILION_IMAGE,
   HERO_SCULPTURE_IMAGE,
 } from '../data/studioData.ts';
+import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
+import { resolveCrmSectorHeroImage } from '../utils/portfolioCmsMath.ts';
 import { soundFX } from '../utils/soundFX.ts';
 import { computeDeckScrollMetrics } from '../utils/deckScrollMath.ts';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
@@ -23,6 +25,8 @@ interface DisciplineCardItem {
   copy: string;
   specs: string[];
   image: string;
+  sectorCandidates: string[];
+  fallbackSectorIndex: number;
   bgColor: string;
   textColor: string;
   mutedColor: string;
@@ -39,6 +43,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'From rough napkin sketches, 2D blueprints, or reference photographs to production-grade 3D assets built with clean topology and exact proportions.',
     specs: ['Sub-D Quad Meshes', 'Hard-Surface & Organic', '.OBJ / .FBX / .BLEND / .MAX'],
     image: CHRONO_ORB_IMAGE,
+    sectorCandidates: ['game-assets', 'modeling'],
+    fallbackSectorIndex: 3,
     bgColor: '#F3EFEF',
     textColor: '#0A0B0E',
     mutedColor: '#4A4E58',
@@ -53,6 +59,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'Iterative 3D form development, CMF (Color, Material, Finish) exploration, and studio-grade visualization for physical products before tooling begins.',
     specs: ['CMF Variants', 'Packaging & Hardware', '4K–8K Print & Web Ready'],
     image: SYNTHESIZER_IMAGE,
+    sectorCandidates: ['product'],
+    fallbackSectorIndex: 0,
     bgColor: '#161920',
     textColor: '#F7F8FA',
     mutedColor: '#A9B0BC',
@@ -67,6 +75,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'Watertight, manifold meshes engineered specifically for SLA, SLS, FDM, and MJF printing—complete with wall-thickness verification, keying, and tolerances.',
     specs: ['Manifold Checked', 'Multi-Part Keying & Hollowing', '.STL / .3MF / .STEP'],
     image: LATTICE_IMAGE,
+    sectorCandidates: ['3dprint', 'prototyping', 'print'],
+    fallbackSectorIndex: 4,
     bgColor: '#fe1e34',
     textColor: '#FFFFFF',
     mutedColor: 'rgba(255, 255, 255, 0.88)',
@@ -81,6 +91,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'Dimensionally accurate functional parts, enclosures, interlocking mechanisms, and exploded technical assemblies built for real-world fit and function.',
     specs: ['Parametric & Direct CAD', 'Fitment & Clearance', '.STEP / .IGES / .Parasolid'],
     image: SYNTHESIZER_IMAGE,
+    sectorCandidates: ['industrial', 'mechanical', 'cad'],
+    fallbackSectorIndex: 2,
     bgColor: '#E4E5E9',
     textColor: '#0A0B0E',
     mutedColor: '#3E434D',
@@ -95,6 +107,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'High-detail digital sculpting for stylized characters, gaming miniatures, vinyl toys, statues, and articulated collectibles ready for resin printing or rigging.',
     specs: ['High-Poly ZBrush/Blender Sculpts', 'Cut & Keyed for Print', 'Retopologized for Rigging'],
     image: CHARACTER_BUST_IMAGE,
+    sectorCandidates: ['character', 'sculpt'],
+    fallbackSectorIndex: 1,
     bgColor: '#1F1B2C',
     textColor: '#F7F8FA',
     mutedColor: '#C2BDD6',
@@ -109,6 +123,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'Campaign-ready packshots, macro material close-ups, lifestyle staging, and e-commerce 360° turntables that outperform traditional studio photography.',
     specs: ['Physically Based Shaders', 'Multi-Pass EXR Compositing', '4K / 8K Stills'],
     image: HERO_SCULPTURE_IMAGE,
+    sectorCandidates: ['architecture', 'rendering'],
+    fallbackSectorIndex: 6,
     bgColor: '#ECEAE4',
     textColor: '#0A0B0E',
     mutedColor: '#4A4843',
@@ -123,6 +139,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'Feature-reveal product films, exploded-view technical animations, physics simulations, and social launch loops that explain complex products in seconds.',
     specs: ['60fps Product Films', 'Rigid/Soft-Body & Fluid Sims', 'ProRes / MP4 / WebM'],
     image: LIQUID_CHROME_IMAGE,
+    sectorCandidates: ['animation', 'motion', 'cgi'],
+    fallbackSectorIndex: 5,
     bgColor: '#1E2636',
     textColor: '#FFFFFF',
     mutedColor: '#B8C4DC',
@@ -137,6 +155,8 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     copy: 'Full-scale 3D environments, abstract brand worlds, interactive web 3D assets, and bespoke visual direction tailored for agencies, startups, and enterprise launches.',
     specs: ['Art Direction & Environments', 'Interactive Stage Design', 'Web-Optimized GLB / USDZ / Video'],
     image: PAVILION_IMAGE,
+    sectorCandidates: ['experimental', 'custom'],
+    fallbackSectorIndex: 7,
     bgColor: '#0E1015',
     textColor: '#F7F8FA',
     mutedColor: '#A9B0BC',
@@ -149,6 +169,23 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
 export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
   onRequestClick,
 }) => {
+  const { publishedSectors, publishedProjects } = usePortfolioCms();
+
+  const liveDisciplineCards = useMemo(
+    () =>
+      DISCIPLINE_CARDS.map((card) => ({
+        ...card,
+        image: resolveCrmSectorHeroImage(
+          publishedSectors,
+          publishedProjects,
+          card.sectorCandidates,
+          card.image,
+          card.fallbackSectorIndex
+        ),
+      })),
+    [publishedSectors, publishedProjects]
+  );
+
   const outerTrackRef = useRef<HTMLDivElement>(null);
   const viewportStageRef = useRef<HTMLDivElement>(null);
   const horizontalTrackRef = useRef<HTMLDivElement>(null);
@@ -232,7 +269,7 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
         </div>
 
         <div className="space-y-6 pb-8">
-          {DISCIPLINE_CARDS.map((card, idx) => (
+          {liveDisciplineCards.map((card, idx) => (
             <div
               key={card.num}
               style={{
@@ -271,8 +308,13 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
                 </div>
 
                 <div className="sm:col-span-5">
-                  <div className="aspect-[4/3] rounded-[16px] overflow-hidden border border-black/15 shadow-lg">
-                    <img src={card.image} alt={card.title} className="w-full h-full object-cover" />
+                  <div className="aspect-[4/3] rounded-[16px] overflow-hidden border border-black/15 bg-[#121118] shadow-lg">
+                    <img
+                      src={card.image}
+                      alt={card.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                 </div>
               </div>
@@ -364,9 +406,9 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
             }}
             className="flex w-max items-center gap-7 pl-[4vw] pr-[6vw] will-change-transform"
           >
-            {DISCIPLINE_CARDS.map((card, idx) => {
+            {liveDisciplineCards.map((card, idx) => {
               // Calculate distance from current focal progress for Emblematica 3D tilt effect
-              const cardCenterRatio = idx / (DISCIPLINE_CARDS.length - 1);
+              const cardCenterRatio = idx / (liveDisciplineCards.length - 1);
               const delta = cardCenterRatio - progress;
               const rotateZ = Math.max(-3.5, Math.min(3.5, delta * 6.5));
               const scale = Math.max(0.93, 1 - Math.abs(delta) * 0.12);
@@ -418,10 +460,11 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
 
                     {/* Right 5 Columns: 3D Cutout Visual Showcase with Hover Elevation */}
                     <div className="col-span-5">
-                      <div className="relative aspect-[4/3.6] rounded-[20px] overflow-hidden border border-black/15 shadow-2xl group-hover:-translate-y-2.5 group-hover:scale-[1.04] transition-all duration-500">
+                      <div className="relative aspect-[4/3.6] rounded-[20px] overflow-hidden border border-black/15 bg-[#121118] shadow-2xl group-hover:-translate-y-2.5 group-hover:scale-[1.04] transition-all duration-500">
                         <img
                           src={card.image}
                           alt={card.title}
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />

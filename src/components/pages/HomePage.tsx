@@ -1,10 +1,22 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { PageType, PortfolioCategory, ProjectItem } from '../../types.ts';
-import { ArrowUpRight, ArrowDown, ShieldCheck, CheckCircle2, Clock, Sparkles } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ArrowDown,
+  ShieldCheck,
+  CheckCircle2,
+  Sparkles,
+  Flame,
+  Tag,
+  Layers,
+} from 'lucide-react';
 import { motion, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
 import { PrecisionManifestoSection } from '../PrecisionManifestoSection.tsx';
 import { PinnedDisciplinesDeck } from '../PinnedDisciplinesDeck.tsx';
 import { EmblematicaIntegratedSections } from '../EmblematicaIntegratedSections.tsx';
+import { CHARACTER_BUST_IMAGE, LATTICE_IMAGE } from '../../data/studioData.ts';
+import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
+import { resolveCrmSectorHeroImage } from '../../utils/portfolioCmsMath.ts';
 
 interface HomePageProps {
   onNavigate: (page: PageType) => void;
@@ -15,7 +27,7 @@ interface HomePageProps {
 }
 
 const MARQUEE_ITEMS = [
-  '48-HOUR RUSH SPRINTS',
+  'BLACK FRIDAY SPECIAL · 60% OFF ($100)',
   'STARTS AT $100 FLAT PRICING',
   '100% WATERTIGHT 3D PRINT READY',
   'NO CAD SOFTWARE REQUIRED',
@@ -34,6 +46,32 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [, setCurrentScrollProgress] = useState<number>(0);
 
   const shouldReduceMotion = useReducedMotion();
+  const { publishedSectors, publishedProjects } = usePortfolioCms();
+
+  const characterSectorHeroImg = useMemo(
+    () =>
+      resolveCrmSectorHeroImage(
+        publishedSectors,
+        publishedProjects,
+        ['character'],
+        CHARACTER_BUST_IMAGE,
+        1
+      ),
+    [publishedSectors, publishedProjects]
+  );
+
+  const sculptingSectorHeroImg = useMemo(
+    () =>
+      resolveCrmSectorHeroImage(
+        publishedSectors,
+        publishedProjects,
+        ['sculpt', '3dprint', 'prototyping'],
+        LATTICE_IMAGE,
+        4,
+        ['character']
+      ),
+    [publishedSectors, publishedProjects]
+  );
 
   // Notify parent that assets are ready
   useEffect(() => {
@@ -88,9 +126,9 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="flex items-center gap-2.5 text-[10px] font-mono tracking-[0.25em] text-[#b5b2b2] uppercase"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34] animate-pulse" />
-              <span>01 / HIGH-SPEED 3D PRODUCTION</span>
+              <span>01 / BESPOKE 3D DESIGN &amp; DIGITAL SCULPTING</span>
               <span aria-hidden="true" className="text-[#525252]">/</span>
-              <span>FOR MAKERS, INVENTORS & STUDIOS</span>
+              <span>FOR MAKERS, INVENTORS &amp; STUDIOS</span>
             </motion.div>
 
             {/* Compact, Ultra-Refined Headline with Staggered Kinetic Word Reveal & Metallic Sheen */}
@@ -123,13 +161,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.6, delay: 0.35 }}
-                className="flex items-center gap-2 pt-1"
+                className="flex flex-wrap items-center gap-2 pt-1"
               >
                 <span className="text-[10px] font-mono text-[#fe1e34] bg-[#fe1e34]/15 backdrop-blur-md border border-[#fe1e34]/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)] px-3 py-1 rounded-full uppercase tracking-wider font-semibold">
                   ENTRY TIERS FROM $100
                 </span>
                 <span className="text-[10px] font-mono text-[#b5b2b2] uppercase tracking-wider">
-                  · 48H FAST ITERATION SLA
+                  · DIRECT SENIOR 3D ARTIST COLLABORATION
                 </span>
               </motion.div>
             </motion.div>
@@ -139,37 +177,49 @@ export const HomePage: React.FC<HomePageProps> = ({
               {/* Left Column: Narrative Statement & CTAs */}
               <div className="lg:col-span-7 space-y-6">
                 <p className="text-[#d4d2d2] text-sm sm:text-lg max-w-xl leading-relaxed font-light drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
-                  Turn rough napkin doodles, phone photos, or concept art into precision 3D print STLs and photorealistic renders in as fast as 48 hours. Zero CAD experience required.
+                  Turn rough concept sketches, reference photos, or product ideas into watertight 3D print STLs, custom sculpted characters, and photorealistic renders. Zero CAD software or 3D modeling experience required.
                 </p>
 
-                {/* CTA Pair: Glass Button + Crimson Glass Button */}
-                <div className="flex flex-wrap items-center gap-4">
+                {/* CTA Trio: Big Black Friday Offer Button + Start Request + Explore Portfolio */}
+                <div className="flex flex-wrap items-center gap-3.5">
+                  <motion.button
+                    whileHover={{ scale: 1.03, y: -2 }}
+                    whileTap={{ scale: 0.97 }}
+                    type="button"
+                    data-testid="home-hero-black-friday-btn"
+                    onClick={() => onNavigate('black-friday')}
+                    className="group relative inline-flex items-center gap-2.5 px-6 sm:px-7 py-3.5 text-[11px] sm:text-xs font-mono uppercase tracking-[0.14em] bg-gradient-to-r from-[#fe1e34] via-[#ff2e44] to-[#e11d48] text-white rounded-[12px] border border-white/30 shadow-[0_0_32px_rgba(254,30,52,0.6),0_0_14px_rgba(34,211,238,0.25)] hover:shadow-[0_0_45px_rgba(254,30,52,0.9)] transition-all duration-300 font-extrabold overflow-hidden cursor-pointer"
+                  >
+                    <motion.span
+                      className="absolute inset-0 w-1/2 h-full bg-gradient-to-r from-transparent via-white/35 to-transparent skew-x-12 pointer-events-none"
+                      animate={{ x: ['-150%', '300%'] }}
+                      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                    />
+                    <Flame className="relative z-10 w-4 h-4 text-white shrink-0" />
+                    <span className="relative z-10">Black Friday · 60% OFF ($100)</span>
+                    <ArrowUpRight className="relative z-10 w-3.5 h-3.5 text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
+                  </motion.button>
+
                   <motion.button
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     type="button"
                     onClick={() => onRequestClick()}
-                    className="group glass-button inline-flex items-center gap-2.5 px-7 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] rounded-[12px] transition-all duration-300"
+                    className="group glass-button inline-flex items-center gap-2.5 px-6 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#fcfcfc] rounded-[12px] transition-all duration-300 cursor-pointer"
                   >
                     <span>Start Your 3D Request</span>
                     <ArrowUpRight className="w-3.5 h-3.5 text-[#d4d2d2] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-300" />
                   </motion.button>
 
                   <motion.button
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.98 }}
                     type="button"
                     onClick={() => onNavigate('portfolio')}
-                    className="group relative inline-flex items-center gap-2 px-7 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] bg-[#fe1e34] hover:bg-[#e0192e] text-white rounded-[8px] shadow-[0_0_25px_rgba(254,30,52,0.45)] hover:shadow-[0_0_35px_rgba(254,30,52,0.75)] transition-all duration-300 font-bold overflow-hidden"
+                    className="group glass-button inline-flex items-center gap-2 px-6 py-3.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#d4d2d2] hover:text-[#fcfcfc] rounded-[12px] transition-all duration-300 cursor-pointer"
                   >
-                    {/* Animated Shimmer Light Sweep */}
-                    <motion.span
-                      className="absolute inset-0 w-1/2 h-full bg-gradient-to-r from-transparent via-white/30 to-transparent skew-x-12 pointer-events-none"
-                      animate={{ x: ['-150%', '300%'] }}
-                      transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-                    />
-                    <span className="relative z-10">Explore Portfolio</span>
-                    <ArrowUpRight className="relative z-10 w-3.5 h-3.5 text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
+                    <span>Explore Portfolio</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#d4d2d2] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-300" />
                   </motion.button>
                 </div>
 
@@ -177,12 +227,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-[#b5b2b2]">
                   <span className="flex items-center gap-1.5 text-[#fcfcfc]">
                     <CheckCircle2 className="w-3.5 h-3.5 text-[#fe1e34]" />
-                    <span>Fixed Scope & Price</span>
+                    <span>Fixed Scope &amp; Price</span>
                   </span>
                   <span aria-hidden="true" className="text-[#525252]">·</span>
                   <span className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#d4d2d2]" />
-                    <span>48h Fast Turnaround</span>
+                    <Layers className="w-3.5 h-3.5 text-[#d4d2d2]" />
+                    <span>Clean Sub-D &amp; NURBS Topology</span>
                   </span>
                   <span aria-hidden="true" className="text-[#525252]">·</span>
                   <span className="flex items-center gap-1.5">
@@ -197,13 +247,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <div className="p-4 rounded-[14px] glass-panel glass-panel-hover space-y-1 transition-all duration-300">
                   <span className="text-[10px] font-mono text-[#fe1e34] uppercase tracking-wider block font-semibold">ENTRY TIER</span>
                   <span className="font-display text-lg font-bold text-[#fcfcfc] block">From $100</span>
-                  <span className="text-[11px] text-[#d4d2d2] block font-light">Makers & Printables</span>
+                  <span className="text-[11px] text-[#d4d2d2] block font-light">Makers &amp; Collectibles</span>
                 </div>
 
                 <div className="p-4 rounded-[14px] glass-panel glass-panel-hover space-y-1 transition-all duration-300">
-                  <span className="text-[10px] font-mono text-[#fe1e34] uppercase tracking-wider block font-semibold">RUSH DELIVERY</span>
-                  <span className="font-display text-lg font-bold text-[#fcfcfc] block">48 Hours</span>
-                  <span className="text-[11px] text-[#d4d2d2] block font-light">Rapid Turnaround Available</span>
+                  <span className="text-[10px] font-mono text-[#fe1e34] uppercase tracking-wider block font-semibold">TOPOLOGY</span>
+                  <span className="font-display text-lg font-bold text-[#fcfcfc] block">Manifold Master</span>
+                  <span className="text-[11px] text-[#d4d2d2] block font-light">Print &amp; Engine Ready</span>
                 </div>
 
                 <div className="p-4 rounded-[14px] glass-panel glass-panel-hover space-y-1 transition-all duration-300">
@@ -248,16 +298,16 @@ export const HomePage: React.FC<HomePageProps> = ({
             className="pt-8 pb-4 flex items-center justify-between text-[10px] font-mono text-[#737373] border-t border-white/12"
           >
             <span className="uppercase tracking-[0.2em] text-[#d4d2d2]">
-              ACCEPTING COMMISSIONS — FAST SLOTS OPEN FOR THIS WEEK
+              ACCEPTING COMMISSIONS — LIMITED PRODUCTION SLOTS OPEN
             </span>
             <button
               type="button"
               onClick={() => {
-                document.getElementById('manifesto-precision')?.scrollIntoView({ behavior: 'smooth' });
+                document.getElementById('black-friday-home-spotlight')?.scrollIntoView({ behavior: 'smooth' });
               }}
               className="flex items-center gap-2 text-[#b5b2b2] hover:text-[#fcfcfc] transition-colors cursor-pointer"
             >
-              <span className="hidden sm:inline">EXPLORE 8 CORE DISCIPLINES & PIPELINE</span>
+              <span className="hidden sm:inline">EXPLORE BLACK FRIDAY OFFER &amp; DISCIPLINES</span>
               <ArrowDown className="w-3.5 h-3.5 text-[#fe1e34] animate-bounce" />
             </button>
           </motion.div>
@@ -279,6 +329,136 @@ export const HomePage: React.FC<HomePageProps> = ({
           ))}
         </motion.div>
       </div>
+
+      {/* ---------------- BLACK FRIDAY 60% OFF ($100) FEATURED SHOWCASE BANNER & BIG CTA ---------------- */}
+      <section id="black-friday-home-spotlight" className="max-w-7xl mx-auto px-6 sm:px-8 scroll-mt-24">
+        <motion.div
+          initial={{ opacity: 0, y: 35 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: '-50px' }}
+          transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
+          className="relative rounded-[26px] overflow-hidden bg-[#0c0b12]/80 bg-gradient-to-br from-[#fe1e34]/18 via-[#0e0d16]/85 to-[#22d3ee]/14 backdrop-blur-2xl border border-white/20 p-6 sm:p-10 lg:p-12 shadow-[0_32px_100px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.28)]"
+        >
+          {/* Neon Left Crimson & Right Cyan Specular Accent Bars */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-6 left-0 w-[3px] bg-gradient-to-b from-transparent via-[#fe1e34] to-transparent shadow-[0_0_24px_rgba(254,30,52,1)]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-6 right-0 w-[3px] bg-gradient-to-b from-transparent via-[#22d3ee] to-transparent shadow-[0_0_24px_rgba(34,211,238,0.95)]"
+          />
+
+          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            {/* Left 7 Columns: Catchy Offer Headline, Value Proposition & Big Animated Button */}
+            <div className="lg:col-span-7 space-y-5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fe1e34] text-white text-[10px] font-mono font-extrabold uppercase tracking-[0.18em] shadow-[0_0_20px_rgba(254,30,52,0.65)]">
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>BLACK FRIDAY EVENT · 60% OFF</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22d3ee]/15 border border-[#22d3ee]/50 text-[#22d3ee] text-[10px] font-mono font-bold uppercase tracking-[0.15em]">
+                  <Tag className="w-3 h-3" />
+                  <span>CODE: BF60 · ONLY 2 OF 5 SLOTS LEFT</span>
+                </span>
+              </div>
+
+              <h2 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold text-[#fcfcfc] tracking-[-0.04em] leading-[0.95] uppercase">
+                COMMISSION YOUR CUSTOM{' '}
+                <span className="font-serif italic font-normal text-[#e5e5e5] normal-case lowercase">
+                  3d character &amp; sculpt
+                </span>{' '}
+                FOR{' '}
+                <span className="text-[#fe1e34] drop-shadow-[0_0_24px_rgba(254,30,52,0.7)]">
+                  $100
+                </span>{' '}
+                <span className="text-[#7e7a8c] line-through text-2xl sm:text-4xl">$250</span>
+              </h2>
+
+              <p className="text-sm sm:text-base text-[#d4d2de] leading-relaxed font-light max-w-2xl">
+                A rare opportunity to lock in a senior-level custom 3D character or collectible digital sculpture at <strong className="text-white font-semibold">60% off our standard $250 rate</strong>. Receive watertight <strong className="text-white font-semibold">.STL files ready for 3D printing</strong> or <strong className="text-white font-semibold">game-ready .FBX / .GLB assets</strong>, complete with 2 revision rounds and 100% commercial IP ownership.
+              </p>
+
+              <div className="pt-2 flex flex-wrap items-center gap-4">
+                <motion.button
+                  whileHover={{ scale: 1.04, y: -2 }}
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  data-testid="home-spotlight-black-friday-btn"
+                  onClick={() => onNavigate('black-friday')}
+                  className="group relative inline-flex items-center gap-3 px-7 sm:px-9 py-4 rounded-[14px] bg-gradient-to-r from-[#fe1e34] via-[#ff2e44] to-[#e11d48] text-white font-display text-sm sm:text-base font-extrabold uppercase tracking-[0.06em] border border-white/35 shadow-[0_0_38px_rgba(254,30,52,0.75),0_0_18px_rgba(34,211,238,0.3)] hover:shadow-[0_0_54px_rgba(254,30,52,1)] transition-all cursor-pointer overflow-hidden"
+                >
+                  <motion.span
+                    className="absolute inset-0 w-1/2 h-full bg-gradient-to-r from-transparent via-white/40 to-transparent skew-x-12 pointer-events-none"
+                    animate={{ x: ['-150%', '300%'] }}
+                    transition={{ duration: 2.0, repeat: Infinity, ease: 'easeInOut' }}
+                  />
+                  <Flame className="relative z-10 w-5 h-5 text-white shrink-0" />
+                  <span className="relative z-10">Explore Black Friday $100 Offer</span>
+                  <ArrowUpRight className="relative z-10 w-4 h-4 text-white group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform shrink-0" />
+                </motion.button>
+
+                <span className="text-[11px] font-mono text-[#22d3ee] uppercase tracking-wider">
+                  Ends November 30 · Instant PayPal Checkout
+                </span>
+              </div>
+            </div>
+
+            {/* Right 5 Columns: Visual Dual-Card Character & Sculpt Showcase Preview (Live CRM Sector Hero Images) */}
+            <div className="lg:col-span-5 grid grid-cols-2 gap-3.5 sm:gap-4">
+              <motion.div
+                whileHover={{ y: -5, scale: 1.02 }}
+                onClick={() => onNavigate('black-friday')}
+                className="group relative rounded-[18px] overflow-hidden border border-white/20 bg-[#14121d] aspect-[4/5] shadow-2xl cursor-pointer"
+              >
+                <img
+                  src={characterSectorHeroImg}
+                  alt="Custom 3D Character Design & Sculpting"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#fe1e34] text-white text-[9px] font-mono font-extrabold uppercase tracking-wider">
+                  $100 · SAVE $150
+                </div>
+                <div className="absolute bottom-3.5 left-3.5 right-3.5">
+                  <span className="text-[9px] font-mono uppercase tracking-widest text-[#22d3ee] block">
+                    01 · CHARACTER DESIGN
+                  </span>
+                  <span className="font-display text-xs sm:text-sm font-bold text-white block mt-0.5">
+                    Stylized &amp; Game-Ready 3D Characters
+                  </span>
+                </div>
+              </motion.div>
+
+              <motion.div
+                whileHover={{ y: -5, scale: 1.02 }}
+                onClick={() => onNavigate('black-friday')}
+                className="group relative rounded-[18px] overflow-hidden border border-white/20 bg-[#14121d] aspect-[4/5] shadow-2xl cursor-pointer"
+              >
+                <img
+                  src={sculptingSectorHeroImg}
+                  alt="High-Detail Collectible 3D Print Sculpting"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#22d3ee] text-[#041317] text-[9px] font-mono font-extrabold uppercase tracking-wider">
+                  CODE: BF60
+                </div>
+                <div className="absolute bottom-3.5 left-3.5 right-3.5">
+                  <span className="text-[9px] font-mono uppercase tracking-widest text-[#ff7b8a] block">
+                    02 · 3D SCULPTING
+                  </span>
+                  <span className="font-display text-xs sm:text-sm font-bold text-white block mt-0.5">
+                    Collectible Statues &amp; Watertight STLs
+                  </span>
+                </div>
+              </motion.div>
+            </div>
+          </div>
+        </motion.div>
+      </section>
 
       {/* ---------------- PRECISION MANIFESTO: WORD-BY-WORD ILLUMINATION & EXPLODED RIG ---------------- */}
       <PrecisionManifestoSection
@@ -350,13 +530,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                 number: '01',
                 title: 'Send Any Sketch or Photo',
                 description: 'Upload phone photos, napkin sketches, vector logos, or rough reference links. You don’t need any CAD software or technical files.',
-                deliverableSummary: 'Instant Scope & Same-Day Kickoff',
+                deliverableSummary: 'Clear Scope & Direct Artist Kickoff',
               },
               {
                 number: '02',
-                title: 'First 3D Model in 48h',
-                description: 'Our senior artists build precision Sub-D quads and watertight manifold NURBS, delivering your first interactive preview in 48 hours.',
-                deliverableSummary: 'Interactive 3D Web Review Link',
+                title: '3D Blockout & Sculpt Preview',
+                description: 'Our senior artists build precision Sub-D quads, digital clay sculpts, and watertight manifold NURBS with interactive visual previews.',
+                deliverableSummary: 'Interactive 3D Review Checkpoint',
               },
               {
                 number: '03',
@@ -422,14 +602,14 @@ export const HomePage: React.FC<HomePageProps> = ({
             <span>05 / THE 3D QUALITY STANDARD</span>
           </div>
           <h2 className="font-display text-4xl sm:text-6xl md:text-7xl font-extrabold text-[#fcfcfc] tracking-[-0.06em] leading-[0.95] uppercase">
-            SPEED WITHOUT CUTTING <br />
+            PRECISION WITHOUT CUTTING <br />
             <span className="font-serif italic font-normal text-[#d4d2d2] normal-case lowercase tracking-tight">
               a single geometric
             </span>{' '}
             CORNER<span className="text-[#fe1e34]">.</span>
           </h2>
           <p className="text-xs sm:text-sm font-mono text-[#737373] tracking-[0.18em] uppercase pt-2">
-            WATERTIGHT 3D PRINTS · PRECISION PRODUCT CAD · 48H FIRST SPRINT
+            WATERTIGHT 3D PRINTS · PRECISION PRODUCT CAD · BESPOKE CHARACTER SCULPTING
           </p>
         </motion.div>
       </section>

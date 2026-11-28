@@ -1,10 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { PageType } from '../types.ts';
-import { ArrowUpRight, Menu, X, Check, Copy, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Menu, X, Check, Copy, Sparkles, Flame } from 'lucide-react';
 import { motion, AnimatePresence, useScroll, useSpring } from 'framer-motion';
 import { soundFX } from '../utils/soundFX.ts';
-
-import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
 
 interface HeaderProps {
   currentPage: PageType;
@@ -17,7 +15,6 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigate,
   onRequestClick,
 }) => {
-  const { isAdmin } = usePortfolioCms();
   const [scrolled, setScrolled] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -49,11 +46,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navLinks: { label: string; page: PageType }[] = [
     { label: 'Home', page: 'home' },
-    { label: 'Services', page: 'services' },
     { label: 'Portfolio', page: 'portfolio' },
     { label: 'About', page: 'about' },
     { label: 'Contact', page: 'contact' },
-    ...(isAdmin ? [{ label: 'CRM', page: 'crm' as PageType }] : []),
   ];
 
   const handleNav = (page: PageType, sectionId?: string) => {
@@ -79,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleCopyEmail = () => {
     soundFX.playSelect();
-    navigator.clipboard?.writeText('commissions@3drequests.studio');
+    navigator.clipboard?.writeText('info@3drequests.com');
     setCopiedEmail(true);
     setTimeout(() => setCopiedEmail(false), 2400);
   };
@@ -104,16 +99,16 @@ export const Header: React.FC<HeaderProps> = ({
             : 'py-4 bg-transparent'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-6 sm:px-8 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-8 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left: Distinctive 3D Requests Wordmark + Live Status */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <a
               href="#home"
               onClick={(e) => {
                 e.preventDefault();
                 handleNav('home');
               }}
-              className="group flex items-baseline gap-1.5 font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#fcfcfc] hover:text-[#d4d2d2] transition-colors whitespace-nowrap"
+              className="group flex items-baseline gap-1 sm:gap-1.5 font-display text-[13px] sm:text-xl font-extrabold tracking-tight text-[#fcfcfc] hover:text-[#d4d2d2] transition-colors whitespace-nowrap"
             >
               <span className="tracking-tighter">3D REQUESTS</span>
               <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34] group-hover:scale-125 transition-transform" />
@@ -126,8 +121,8 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Center: Navigation Links */}
-          <div className="flex items-center gap-5 lg:gap-7">
-            <nav className="hidden md:flex items-center gap-6 lg:gap-7 px-5 py-1.5 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.07] shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] text-[11px] uppercase tracking-[0.18em] font-medium text-[#d4d2d2]">
+          <div className="hidden md:flex items-center gap-5 lg:gap-7">
+            <nav className="flex items-center gap-6 lg:gap-7 px-5 py-1.5 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.07] shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] text-[11px] uppercase tracking-[0.18em] font-medium text-[#d4d2d2]">
               {navLinks.map((link) => {
                 const isActive = currentPage === link.page;
                 return (
@@ -153,8 +148,22 @@ export const Header: React.FC<HeaderProps> = ({
             </nav>
           </div>
 
-          {/* Far Right: Submit Request CTA & Mobile Menu */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Far Right: Black Friday 60% Off Spotlight, Submit Request CTA & Mobile Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              data-testid="header-black-friday-btn"
+              onClick={() => handleNav('black-friday')}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-[9px] sm:rounded-[10px] text-[9px] sm:text-[11px] font-mono font-extrabold uppercase tracking-[0.06em] sm:tracking-[0.1em] transition-all cursor-pointer whitespace-nowrap ${
+                currentPage === 'black-friday'
+                  ? 'bg-[#fe1e34] text-white shadow-[0_0_24px_rgba(254,30,52,0.75)] border border-[#ff7585]'
+                  : 'bg-[#fe1e34]/15 hover:bg-[#fe1e34] text-[#ff7b8a] hover:text-white border border-[#fe1e34]/50 shadow-[0_0_18px_rgba(254,30,52,0.3)]'
+              }`}
+            >
+              <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#fe1e34] group-hover:text-white shrink-0" />
+              <span>Black Friday · $100</span>
+            </button>
+
             <button
               type="button"
               onClick={() => onRequestClick()}
@@ -168,10 +177,10 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => setDrawerOpen(!drawerOpen)}
-              className="md:hidden p-2 rounded-lg glass-button text-[#d4d2d2] hover:text-[#fcfcfc] transition-colors"
+              className="md:hidden p-1.5 rounded-lg glass-button text-[#d4d2d2] hover:text-[#fcfcfc] transition-colors shrink-0"
               aria-label="Toggle Navigation"
             >
-              {drawerOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+              {drawerOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
@@ -200,7 +209,7 @@ export const Header: React.FC<HeaderProps> = ({
               exit={{ x: '100%', borderTopLeftRadius: '120px', borderBottomLeftRadius: '120px' }}
               transition={{ duration: 0.84, ease: [0.18, 0.82, 0.22, 1] }}
               aria-label="Studio Spatial Index Drawer"
-              className="fixed top-0 right-0 bottom-0 z-[60] w-full md:w-[58vw] lg:w-[52vw] bg-[#0e0c0d]/80 backdrop-blur-2xl border-l border-white/15 p-8 sm:p-12 md:p-14 flex flex-col justify-between overflow-y-auto shadow-[0_0_90px_rgba(0,0,0,0.95)]"
+              className="fixed top-0 right-0 bottom-0 z-[60] w-full md:w-[58vw] lg:w-[52vw] bg-[#0e0c0d]/85 backdrop-blur-2xl border-l border-white/15 p-5 sm:p-12 md:p-14 flex flex-col justify-between overflow-y-auto shadow-[0_0_90px_rgba(0,0,0,0.95)]"
             >
               {/* Top Bar Inside Drawer */}
               <div className="flex items-center justify-between border-b border-[#262525] pb-5">
@@ -276,6 +285,18 @@ export const Header: React.FC<HeaderProps> = ({
                         {link.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => handleNav('black-friday')}
+                      className={`px-4 py-2 rounded-full text-xs font-mono uppercase tracking-wider border transition-all inline-flex items-center gap-1.5 ${
+                        currentPage === 'black-friday'
+                          ? 'bg-[#fe1e34] text-white border-[#fe1e34] font-bold'
+                          : 'bg-[#fe1e34]/20 text-[#ff8593] border-[#fe1e34]/60 hover:bg-[#fe1e34] hover:text-white font-bold'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5" />
+                      <span>Black Friday · 60% OFF ($100)</span>
+                    </button>
                   </div>
                 </div>
 
@@ -308,20 +329,18 @@ export const Header: React.FC<HeaderProps> = ({
                   {copiedEmail ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-emerald-400">COPIED: COMMISSIONS@3DREQUESTS.STUDIO</span>
+                      <span className="text-emerald-400">COPIED: INFO@3DREQUESTS.COM</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5 text-[#fe1e34]" />
-                      <span>COMMISSIONS@3DREQUESTS.STUDIO</span>
+                      <span>INFO@3DREQUESTS.COM</span>
                     </>
                   )}
                 </button>
 
                 <div className="flex items-center gap-4 text-[10px] text-[#737373]">
-                  <span>LONDON · ZURICH · GLOBAL</span>
-                  <span>·</span>
-                  <span className="text-[#fe1e34]">SLA &lt; 12H</span>
+                  <span>GLOBAL 3D DESIGN STUDIO</span>
                 </div>
               </div>
             </motion.aside>

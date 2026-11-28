@@ -3,7 +3,7 @@ import { Check, Copy, ArrowUpRight, Sparkles, ShieldCheck, Layers, Cpu } from 'l
 import { DETAILED_SERVICES } from '../data/studioData';
 import { magneticCursor } from '../utils/magneticCursorState';
 
-const STUDIO_EMAIL = 'studio@3drequests.com';
+const STUDIO_EMAIL = 'info@3drequests.com';
 
 const USE_CASES = [
   'Manufacturing / Injection Mold',

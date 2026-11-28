@@ -10,6 +10,7 @@ import {
   DEFAULT_REQUEST_RECIPIENT_EMAIL,
   encodeUtf8Base64Url,
   formatClientRequestEmail,
+  sanitizeImageAttachmentDataUrl,
 } from './src/utils/gmailService.ts';
 import type { ClientRequestRecord } from './src/types.ts';
 
@@ -112,7 +113,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   // 1. Public/Admin status check (never exposes the raw access token)
   app.get('/api/gmail-relay/status', (_req, res) => {
@@ -249,6 +250,7 @@ async function startServer() {
       fileAttachmentName: body.fileAttachmentName
         ? String(body.fileAttachmentName).slice(0, 240)
         : undefined,
+      fileAttachmentDataUrl: sanitizeImageAttachmentDataUrl(body.fileAttachmentDataUrl) || undefined,
       requiresNda: Boolean(body.requiresNda),
       name: String(body.name || '').slice(0, 120),
       email: String(body.email || '').slice(0, 160),
@@ -315,6 +317,341 @@ async function startServer() {
         error: errMsg,
       });
     }
+  });
+
+  // ============================================================================
+  // 5. PAYPAL CHECKOUT API ROUTES (Character Design Black Friday Guest Checkout)
+  // ============================================================================
+  const ENV_LOCAL_FILE = path.join(__dirname, '.env.local');
+  function readLocalEnvOverrides(): Record<string, string> {
+    const out: Record<string, string> = {};
+    try {
+      if (fs.existsSync(ENV_LOCAL_FILE)) {
+        const lines = fs.readFileSync(ENV_LOCAL_FILE, 'utf-8').split(/\r?\n/);
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line || line.startsWith('#')) continue;
+          const eqIdx = line.indexOf('=');
+          if (eqIdx > 0) {
+            const key = line.slice(0, eqIdx).trim();
+            const val = line.slice(eqIdx + 1).trim();
+            if (key && val) out[key] = val;
+          }
+        }
+      }
+    } catch {
+      // Ignore read errors
+    }
+    return out;
+  }
+
+  const PAYPAL_BASE_PRICE_USD = 250;
+  const PAYPAL_BF60_PRICE_USD = 100;
+  const PAYPAL_SECRET_99_PRICE_USD = 0.5;
+  const PAYPAL_PROMO_CODE = 'BF60';
+  const PAYPAL_SECRET_99_CODES = new Set(['TEST99']);
+  const PAYPAL_DEFAULT_CLIENT_ID =
+    'BAAd-nziQ99AhvqdT4IgV0IzAMUmoSCyb_J_PnzQfcj3avcX6BEa3ek2l3L_0MQWR_wzM_n2GSEmf6Bmtw';
+  const PAYPAL_LIVE_API_BASE = 'https://api-m.paypal.com';
+  const PAYPAL_SANDBOX_API_BASE = 'https://api-m.sandbox.paypal.com';
+
+  function resolvePayPalPromoPricing(rawPromo: unknown): {
+    promoApplied: string | null;
+    discountPercent: number;
+    finalAmount: number;
+    discountAmount: number;
+  } {
+    const normalized = typeof rawPromo === 'string' ? rawPromo.trim().toUpperCase() : '';
+    if (normalized === PAYPAL_PROMO_CODE) {
+      return {
+        promoApplied: PAYPAL_PROMO_CODE,
+        discountPercent: 60,
+        finalAmount: PAYPAL_BF60_PRICE_USD,
+        discountAmount: Number((PAYPAL_BASE_PRICE_USD - PAYPAL_BF60_PRICE_USD).toFixed(2)),
+      };
+    }
+    if (PAYPAL_SECRET_99_CODES.has(normalized)) {
+      return {
+        promoApplied: normalized,
+        discountPercent: 99,
+        finalAmount: PAYPAL_SECRET_99_PRICE_USD,
+        discountAmount: Number((PAYPAL_BASE_PRICE_USD - PAYPAL_SECRET_99_PRICE_USD).toFixed(2)),
+      };
+    }
+    return {
+      promoApplied: null,
+      discountPercent: 0,
+      finalAmount: PAYPAL_BASE_PRICE_USD,
+      discountAmount: 0,
+    };
+  }
+
+  function resolvePayPalConfig() {
+    const localEnv = readLocalEnvOverrides();
+    const clientId =
+      localEnv.PAYPAL_CLIENT_ID ||
+      process.env.PAYPAL_CLIENT_ID?.trim() ||
+      process.env.VITE_PAYPAL_CLIENT_ID?.trim() ||
+      PAYPAL_DEFAULT_CLIENT_ID;
+    const clientSecret =
+      localEnv.PAYPAL_CLIENT_SECRET || process.env.PAYPAL_CLIENT_SECRET?.trim() || '';
+    const mode = (
+      localEnv.PAYPAL_MODE ||
+      process.env.PAYPAL_MODE?.trim() ||
+      'live'
+    ).toLowerCase();
+    return { clientId, clientSecret, mode };
+  }
+
+  async function getPayPalAuth(): Promise<{ accessToken: string; apiBase: string } | null> {
+    const { clientId, clientSecret, mode } = resolvePayPalConfig();
+    if (!clientId || !clientSecret) return null;
+
+    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const candidateBases =
+      mode === 'sandbox'
+        ? [PAYPAL_SANDBOX_API_BASE]
+        : [PAYPAL_LIVE_API_BASE];
+
+    for (const apiBase of candidateBases) {
+      try {
+        const tokenRes = await fetch(`${apiBase}/v1/oauth2/token`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: 'grant_type=client_credentials',
+        });
+        if (!tokenRes.ok) continue;
+        const data = (await tokenRes.json()) as { access_token?: string };
+        if (data.access_token) {
+          return { accessToken: data.access_token, apiBase };
+        }
+      } catch {
+        // Try next candidate environment base URL
+      }
+    }
+    return null;
+  }
+
+  // Public PayPal Checkout configuration endpoint (never exposes client secret)
+  app.get('/api/paypal/config', (_req, res) => {
+    const { clientId, clientSecret } = resolvePayPalConfig();
+    res.json({
+      ok: true,
+      mode: 'live',
+      clientId,
+      clientIdConfigured: Boolean(clientId),
+      serverSecretConfigured: Boolean(clientSecret),
+      promoCode: PAYPAL_PROMO_CODE,
+      originalPriceUsd: PAYPAL_BASE_PRICE_USD,
+      discountedPriceUsd: PAYPAL_BF60_PRICE_USD,
+      discountPercent: 60,
+    });
+  });
+
+  // Create PayPal Guest Checkout Order (validates redeemable code BF60 or secret 99% code on server)
+  app.post('/api/paypal/create-order', async (req, res) => {
+    const { promoCode, characterIdea, deliverableStyle, buyerEmail, buyerName } = (req.body ||
+      {}) as {
+      promoCode?: string;
+      characterIdea?: string;
+      deliverableStyle?: string;
+      buyerEmail?: string;
+      buyerName?: string;
+    };
+
+    const { promoApplied, discountPercent, finalAmount, discountAmount } =
+      resolvePayPalPromoPricing(promoCode);
+
+    // PayPal v2 Orders API
+    const paypalAuth = await getPayPalAuth();
+    if (paypalAuth) {
+      try {
+        const orderRes = await fetch(`${paypalAuth.apiBase}/v2/checkout/orders`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${paypalAuth.accessToken}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=representation',
+          },
+          body: JSON.stringify({
+            intent: 'CAPTURE',
+            purchase_units: [
+              {
+                reference_id: `BF-CHAR-${Date.now()}`,
+                description: `3D Character Design & Sculpting (${
+                  deliverableStyle || 'Custom 3D Character'
+                })${
+                  promoApplied ? ` [Code ${promoApplied} - ${discountPercent}% OFF]` : ''
+                }`.slice(0, 120),
+                amount: {
+                  currency_code: 'USD',
+                  value: finalAmount.toFixed(2),
+                },
+              },
+            ],
+            application_context: {
+              brand_name: '3D Requests Studio',
+              user_action: 'PAY_NOW',
+              shipping_preference: 'NO_SHIPPING',
+            },
+          }),
+        });
+
+        const orderData = (await orderRes.json().catch(() => null)) as {
+          id?: string;
+          status?: string;
+          message?: string;
+          details?: { issue?: string; description?: string }[];
+        } | null;
+
+        if (!orderRes.ok || !orderData?.id) {
+          const detailMsg =
+            orderData?.details?.[0]?.description ||
+            orderData?.message ||
+            `PayPal create-order failed (HTTP ${orderRes.status}).`;
+          res.status(orderRes.status || 500).json({
+            ok: false,
+            error: detailMsg,
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          orderId: orderData.id,
+          status: orderData.status || 'CREATED',
+          mode: 'live',
+          originalAmount: PAYPAL_BASE_PRICE_USD,
+          discountAmount,
+          discountPercent,
+          amount: finalAmount,
+          currency: 'USD',
+          promoApplied,
+          buyerName: typeof buyerName === 'string' ? buyerName.slice(0, 120) : '',
+          buyerEmail: typeof buyerEmail === 'string' ? buyerEmail.slice(0, 160) : '',
+          summary: typeof characterIdea === 'string' ? characterIdea.slice(0, 200) : '',
+        });
+        return;
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Network error while creating PayPal order.',
+        });
+        return;
+      }
+    }
+
+    res.status(500).json({
+      ok: false,
+      error: 'Unable to authenticate with PayPal Live API. Please verify PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET.',
+    });
+  });
+
+  // Capture PayPal Guest Checkout Order (called ONLY after buyer approves the order inside PayPal SDK onApprove)
+  app.post('/api/paypal/capture-order', async (req, res) => {
+    const { orderId, promoCode, payerEmail, paymentMethod } = (req.body || {}) as {
+      orderId?: string;
+      promoCode?: string;
+      payerEmail?: string;
+      paymentMethod?: string;
+    };
+
+    if (!orderId || typeof orderId !== 'string') {
+      res.status(400).json({ ok: false, error: 'Missing PayPal orderId.' });
+      return;
+    }
+
+    const { promoApplied, discountPercent, finalAmount, discountAmount } =
+      resolvePayPalPromoPricing(promoCode);
+
+    const paypalAuth = await getPayPalAuth();
+    if (paypalAuth && !orderId.startsWith('PP-ORD-')) {
+      try {
+        const capRes = await fetch(
+          `${paypalAuth.apiBase}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${paypalAuth.accessToken}`,
+              'Content-Type': 'application/json',
+              Prefer: 'return=representation',
+            },
+            body: '{}',
+          }
+        );
+
+        const capData = (await capRes.json().catch(() => null)) as {
+          id?: string;
+          status?: string;
+          message?: string;
+          details?: { issue?: string; description?: string }[];
+          payer?: { email_address?: string };
+          purchase_units?: {
+            payments?: {
+              captures?: { id?: string; status?: string }[];
+            };
+          }[];
+        } | null;
+
+        if (!capRes.ok) {
+          const issueCode = capData?.details?.[0]?.issue || '';
+          const rawDesc =
+            capData?.details?.[0]?.description ||
+            capData?.message ||
+            `PayPal payment capture failed (HTTP ${capRes.status}).`;
+          res.status(capRes.status || 422).json({
+            ok: false,
+            issue: issueCode,
+            error: rawDesc,
+          });
+          return;
+        }
+
+        const realCaptureId =
+          capData?.purchase_units?.[0]?.payments?.captures?.[0]?.id ||
+          capData?.id ||
+          `CAP-${Date.now()}`;
+
+        res.json({
+          ok: true,
+          orderId,
+          captureId: realCaptureId,
+          status: capData?.status || 'COMPLETED',
+          payerEmail:
+            capData?.payer?.email_address ||
+            (typeof payerEmail === 'string' ? payerEmail.slice(0, 160) : ''),
+          paymentMethod: paymentMethod || 'PayPal Official Checkout',
+          amount: finalAmount,
+          originalAmount: PAYPAL_BASE_PRICE_USD,
+          discountAmount,
+          discountPercent,
+          currency: 'USD',
+          promoApplied,
+          paidAtMs: Date.now(),
+        });
+        return;
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Network error while capturing PayPal order.',
+        });
+        return;
+      }
+    }
+
+    res.status(500).json({
+      ok: false,
+      error: 'Unable to authenticate with PayPal Live API to capture this order.',
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {

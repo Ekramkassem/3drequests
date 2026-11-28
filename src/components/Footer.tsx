@@ -67,13 +67,13 @@ export const Footer: React.FC<FooterProps> = ({
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('services')} className="hover:text-[#fcfcfc] transition-colors">
-                  Services
+                <button type="button" onClick={() => handleNav('portfolio')} className="hover:text-[#fcfcfc] transition-colors">
+                  Selected Work
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('portfolio')} className="hover:text-[#fcfcfc] transition-colors">
-                  Selected Work
+                <button type="button" onClick={() => handleNav('black-friday')} className="text-[#fe1e34] hover:text-[#ff7585] font-medium transition-colors">
+                  Black Friday · $100 Offer
                 </button>
               </li>
               <li>
@@ -96,27 +96,27 @@ export const Footer: React.FC<FooterProps> = ({
             </div>
             <ul className="space-y-2">
               <li>
-                <button type="button" onClick={() => handleNav('services')} className="hover:text-[#fcfcfc] transition-colors">
-                  Product Design & CAD
+                <button type="button" onClick={() => handleNav('portfolio')} className="hover:text-[#fcfcfc] transition-colors">
+                  Product Design &amp; CAD
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('services')} className="hover:text-[#fcfcfc] transition-colors">
-                  Character Modeling & Sculpting
+                <button type="button" onClick={() => handleNav('black-friday')} className="hover:text-[#fcfcfc] transition-colors">
+                  Character Modeling &amp; Sculpting
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('services')} className="hover:text-[#fcfcfc] transition-colors">
-                  Additive & 3D Print Prototyping
+                <button type="button" onClick={() => handleNav('portfolio')} className="hover:text-[#fcfcfc] transition-colors">
+                  Additive &amp; 3D Print Prototyping
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('services')} className="hover:text-[#fcfcfc] transition-colors">
-                  Animation & Motion Design
+                <button type="button" onClick={() => handleNav('portfolio')} className="hover:text-[#fcfcfc] transition-colors">
+                  Animation &amp; Motion Design
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('services')} className="hover:text-[#fcfcfc] transition-colors">
+                <button type="button" onClick={onRequestClick} className="hover:text-[#fcfcfc] transition-colors">
                   Custom 3D Projects
                 </button>
               </li>
@@ -146,9 +146,13 @@ export const Footer: React.FC<FooterProps> = ({
               <span>Studio Coordinates</span>
             </div>
             <div className="space-y-2 text-[#b5b2b2]">
-              <p>London · Zurich · Global Remote</p>
-              <p className="font-mono text-[#525252] text-[11px]">commissions@3drequests.studio</p>
-              <p className="text-[11px] text-[#525252]">Typical response within 12 business hours</p>
+              <p>Global Remote 3D Studio</p>
+              <p className="font-mono text-[#d4d2d2] text-[11px]">
+                <a href="mailto:info@3drequests.com" className="hover:text-[#fe1e34] transition-colors">
+                  info@3drequests.com
+                </a>
+              </p>
+              <p className="text-[11px] text-[#737373]">Direct senior artist &amp; engineering communication</p>
             </div>
           </div>
         </div>
@@ -174,14 +178,6 @@ export const Footer: React.FC<FooterProps> = ({
             <span>EXCEPTIONAL 3D VISUAL QUALITY</span>
             <span aria-hidden="true" className="text-[#fe1e34]">·</span>
             <span>INTERNATIONAL COMMISSIONS</span>
-            <span aria-hidden="true" className="text-[#262525]">·</span>
-            <button
-              type="button"
-              onClick={() => handleNav('crm')}
-              className="hover:text-[#fe1e34] transition-colors uppercase"
-            >
-              Studio Admin
-            </button>
           </div>
         </div>
       </div>

@@ -629,3 +629,66 @@ export function sanitizeProjectPayload(
 
   return { payload, error: null };
 }
+
+/**
+ * Resolves the live CRM sector hero image (prioritizing CRM-edited sector.thumbnail,
+ * then preferredProject.heroImage, then featured project heroImage, then fallbackImage).
+ */
+export function resolveCrmSectorHeroImage(
+  sectors: PortfolioSectorItem[],
+  projects: ProjectItem[],
+  candidateIdsOrKeywords: string[],
+  fallbackImage: string,
+  fallbackIndex?: number,
+  excludeSectorIds: string[] = []
+): string {
+  const excluded = new Set(excludeSectorIds.map((id) => id.toLowerCase()));
+  const pool = sectors.filter((s) => !excluded.has(s.id.toLowerCase()));
+
+  let matchedSector: PortfolioSectorItem | undefined;
+
+  for (const cand of candidateIdsOrKeywords) {
+    const c = cand.toLowerCase();
+    const exact = pool.find(
+      (s) => s.id.toLowerCase() === c || s.label.toLowerCase() === c
+    );
+    if (exact) {
+      matchedSector = exact;
+      break;
+    }
+    const partial = pool.find(
+      (s) =>
+        s.id.toLowerCase().includes(c) ||
+        s.label.toLowerCase().includes(c) ||
+        (s.subtitle || '').toLowerCase().includes(c)
+    );
+    if (partial) {
+      matchedSector = partial;
+      break;
+    }
+  }
+
+  if (!matchedSector && typeof fallbackIndex === 'number' && sectors[fallbackIndex]) {
+    const byIdx = sectors[fallbackIndex];
+    if (!excluded.has(byIdx.id.toLowerCase())) {
+      matchedSector = byIdx;
+    }
+  }
+
+  if (!matchedSector && pool.length > 0 && typeof fallbackIndex === 'number') {
+    matchedSector = pool[fallbackIndex % pool.length];
+  }
+
+  if (!matchedSector) {
+    return fallbackImage;
+  }
+
+  const sectorProjects = projects.filter((p) => p.category === matchedSector.id);
+  const preferred =
+    sectorProjects.find((p) => p.id === matchedSector.preferredProjectId) ||
+    sectorProjects.find((p) => p.featured) ||
+    sectorProjects[0];
+
+  return matchedSector.thumbnail || preferred?.heroImage || fallbackImage;
+}
+

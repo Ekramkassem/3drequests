@@ -2616,6 +2616,45 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                           </div>
                         </div>
 
+                        {/* Uploaded Reference Image / Attachment Card (Stored in Firestore DB) */}
+                        {(selectedRequest.fileAttachmentDataUrl || selectedRequest.fileAttachmentName) && (
+                          <div className="p-4 rounded-[12px] bg-[#0b0b0e] border border-[#28262b] space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="block text-[10px] font-mono uppercase tracking-[0.16em] text-[#22d3ee]">
+                                  Uploaded Client Reference Asset (Saved in Database)
+                                </span>
+                                <span className="text-xs font-mono text-[#fcfcfc] font-semibold">
+                                  {selectedRequest.fileAttachmentName || 'Reference Image'}
+                                </span>
+                              </div>
+                              {selectedRequest.fileAttachmentDataUrl && (
+                                <a
+                                  href={selectedRequest.fileAttachmentDataUrl}
+                                  download={
+                                    (selectedRequest.fileAttachmentName || `reference-${selectedRequest.referenceCode}`)
+                                      .split(' (')[0]
+                                      .replace(/[^a-zA-Z0-9._-]/g, '_')
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#fe1e34] hover:bg-[#dc192c] text-white text-[10px] font-mono uppercase font-semibold tracking-wider transition-colors"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Download Uploaded Picture</span>
+                                </a>
+                              )}
+                            </div>
+                            {selectedRequest.fileAttachmentDataUrl && (
+                              <div className="rounded-[10px] overflow-hidden border border-white/15 bg-black/60 max-w-md">
+                                <img
+                                  src={selectedRequest.fileAttachmentDataUrl}
+                                  alt={selectedRequest.fileAttachmentName || 'Client Reference'}
+                                  className="w-full max-h-72 object-contain"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* Formatted Email Preview Card */}
                         <div className="rounded-[12px] border border-[#282628] bg-[#0a0a0c] overflow-hidden">
                           <div className="px-4 py-2.5 bg-[#151417] border-b border-[#242224] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#a3a0a0]">

@@ -155,9 +155,9 @@ service cloud.firestore {
           'id', 'referenceCode', 'source', 'sectorId', 'sectorLabel',
           'projectType', 'executionTier', 'addons', 'budgetRange',
           'desiredTimeline', 'projectDescription', 'fileAttachmentName',
-          'requiresNda', 'name', 'email', 'company', 'preferredChannel',
-          'status', 'emailStatus', 'emailedTo', 'gmailMessageId',
-          'emailError', 'createdAt', 'updatedAt'
+          'fileAttachmentDataUrl', 'requiresNda', 'name', 'email',
+          'company', 'preferredChannel', 'status', 'emailStatus',
+          'emailedTo', 'gmailMessageId', 'emailError', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasAll([
           'id', 'referenceCode', 'source', 'sectorId', 'sectorLabel',
@@ -182,6 +182,7 @@ service cloud.firestore {
         && isStringBounded(data.desiredTimeline, 1, 120)
         && isStringBounded(data.projectDescription, 15, 4000)
         && (!('fileAttachmentName' in data) || isStringBounded(data.fileAttachmentName, 0, 240))
+        && (!('fileAttachmentDataUrl' in data) || isValidImageRef(data.fileAttachmentDataUrl))
         && data.requiresNda is bool
         && isStringBounded(data.name, 2, 120)
         && isValidEmail(data.email)

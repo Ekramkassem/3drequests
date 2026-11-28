@@ -72,6 +72,7 @@ export interface SubmitClientRequestInput {
   desiredTimeline: string;
   projectDescription: string;
   fileAttachmentName?: string;
+  fileAttachmentDataUrl?: string;
   requiresNda: boolean;
   name: string;
   email: string;
@@ -326,6 +327,10 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
             fileAttachmentName: data.fileAttachmentName
               ? String(data.fileAttachmentName)
               : undefined,
+            fileAttachmentDataUrl:
+              typeof data.fileAttachmentDataUrl === 'string' && data.fileAttachmentDataUrl.length > 0
+                ? String(data.fileAttachmentDataUrl)
+                : undefined,
             requiresNda: Boolean(data.requiresNda),
             name: String(data.name || ''),
             email: String(data.email || ''),
@@ -575,6 +580,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
           desiredTimeline: input.desiredTimeline,
           projectDescription: input.projectDescription,
           fileAttachmentName: input.fileAttachmentName,
+          fileAttachmentDataUrl: input.fileAttachmentDataUrl,
           requiresNda: input.requiresNda,
           name: input.name,
           email: input.email,

@@ -1,4 +1,11 @@
-export type PageType = 'home' | 'services' | 'portfolio' | 'about' | 'contact' | 'crm';
+export type PageType =
+  | 'home'
+  | 'services'
+  | 'portfolio'
+  | 'about'
+  | 'contact'
+  | 'crm'
+  | 'black-friday';
 
 export type BuiltInPortfolioCategory =
   | 'all'
@@ -119,6 +126,7 @@ export interface DesignRequestForm {
   referenceLinks: string;
   desiredOutcome: string;
   fileAttachmentName?: string;
+  fileAttachmentDataUrl?: string;
   budgetRange: string;
   desiredTimeline: string;
   additionalRequirements: string;
@@ -146,6 +154,7 @@ export interface ClientRequestRecord {
   desiredTimeline: string;
   projectDescription: string;
   fileAttachmentName?: string;
+  fileAttachmentDataUrl?: string;
   requiresNda: boolean;
   name: string;
   email: string;

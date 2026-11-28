@@ -46,6 +46,10 @@ interface VektorSectorGalleryProps {
   onReplayRibbon: () => void;
   /** Keeps the parent sticky runway scroll synced (0..1 -> p in [0.75, 0.995]) while wheel/touch traverses all works */
   onProgressSync?: (sectorProgress: number) => void;
+  /** When true, integrates cleanly inside a landing page section without irrelevant sector-switcher/ribbon buttons */
+  embeddedOfferMode?: boolean;
+  /** Optional starting color palette for the glass rim & radial glow */
+  defaultPalette?: VektorPaletteId;
 }
 
 interface VektorMeshCard {
@@ -474,6 +478,8 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
   onRequestClick,
   onReplayRibbon,
   onProgressSync,
+  embeddedOfferMode = false,
+  defaultPalette = 'GREEN',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -486,7 +492,7 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
 
   const [isGridMode, setIsGridMode] = useState<boolean>(false);
   const [gridPage, setGridPage] = useState<number>(0);
-  const [palette, setPalette] = useState<VektorPaletteId>('GREEN');
+  const [palette, setPalette] = useState<VektorPaletteId>(defaultPalette);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => !soundFX.getMuted());
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [activeOverlaySlot, setActiveOverlaySlot] = useState<VektorCardSlot | null>(null);
@@ -1139,6 +1145,7 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
     let lastGridFlipMs = 0;
 
     const isGalleryPinned = (): boolean => {
+      if (embeddedOfferMode) return false;
       if (visibilityRef.current < 0.85 || activeOverlayRef.current) return false;
       const rect = container.getBoundingClientRect();
       return Math.abs(rect.top) <= 14;
@@ -1784,35 +1791,43 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
         })}
       </div>
 
-      {/* TOP VEKTOR NAV (Positioned cleanly below the site's fixed global Header) */}
+      {/* TOP VEKTOR NAV (Positioned cleanly below the site's fixed global Header or inside embedded stage) */}
       <div
         className="pointer-events-none absolute inset-x-0 top-0 z-20 uppercase tracking-[0.04em]"
         style={{ fontSize: 'max(9px, 0.74vw)' }}
       >
-        {/* Choose Sector Hub Link (Left 28.5%, Top 74px) */}
-        <button
-          type="button"
-          onClick={() => {
-            setSectorMenuOpen((o) => !o);
-            showToast(`${sectorName.toUpperCase()} — ${projects.length} WORKS`);
-          }}
-          className="hidden md:inline-block pointer-events-auto absolute left-[28.5%] top-[74px] text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap"
-        >
-          CHOOSE SECTOR
-        </button>
+        {/* Choose Sector Hub Link (Left 28.5%, Top 74px) — hidden in embeddedOfferMode */}
+        {!embeddedOfferMode && (
+          <button
+            type="button"
+            onClick={() => {
+              setSectorMenuOpen((o) => !o);
+              showToast(`${sectorName.toUpperCase()} — ${projects.length} WORKS`);
+            }}
+            className="hidden md:inline-block pointer-events-auto absolute left-[28.5%] top-[74px] text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap"
+          >
+            CHOOSE SECTOR
+          </button>
+        )}
 
-        {/* LIST / GRID Toggle (Left 37.5%, Top 96px on desktop; Left 6% on mobile) */}
+        {/* LIST / GRID Toggle */}
         <button
           type="button"
           onClick={toggleGridMode}
           aria-pressed={isGridMode}
-          className="pointer-events-auto absolute left-[6%] md:left-[37.5%] top-[86px] md:top-[96px] text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap"
+          className={`pointer-events-auto absolute left-[6%] md:left-[37.5%] ${
+            embeddedOfferMode ? 'top-6 md:top-8' : 'top-[86px] md:top-[96px]'
+          } text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap`}
         >
           {isGridMode ? 'STRIP/CURVE' : 'LIST/GRID'}
         </button>
 
-        {/* Center Geometric Line-Art Studio Glyph (Left 50%, Top 68px) */}
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[68px] flex flex-col items-center gap-0.5">
+        {/* Center Geometric Line-Art Studio Glyph */}
+        <div
+          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${
+            embeddedOfferMode ? 'top-4 md:top-5' : 'top-[68px]'
+          } flex flex-col items-center gap-0.5`}
+        >
           <svg
             viewBox="0 0 40 46"
             className="w-[max(20px,2.2vw)] h-auto"
@@ -1842,22 +1857,28 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
           </span>
         </div>
 
-        {/* REPLAY RIBBON (Left 61.6%, Top 96px on desktop; Right 6% on mobile) */}
-        <button
-          type="button"
-          onClick={onReplayRibbon}
-          className="pointer-events-auto absolute right-[6%] md:right-auto md:left-[60.8%] top-[86px] md:top-[96px] text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap"
-        >
-          REPLAY RIBBON
-        </button>
+        {/* REPLAY RIBBON (hidden in embeddedOfferMode) */}
+        {!embeddedOfferMode && (
+          <button
+            type="button"
+            onClick={onReplayRibbon}
+            className="pointer-events-auto absolute right-[6%] md:right-auto md:left-[60.8%] top-[86px] md:top-[96px] text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap"
+          >
+            REPLAY RIBBON
+          </button>
+        )}
 
-        {/* LET'S TALK / Commission Brief (Left 67.5%, Top 74px) */}
+        {/* LET'S TALK / Claim $100 Slot CTA */}
         <button
           type="button"
           onClick={onRequestClick}
-          className="hidden md:inline-block pointer-events-auto absolute left-[68.2%] top-[74px] text-[#e7e4ee] hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap"
+          className={`${
+            embeddedOfferMode
+              ? 'inline-block right-[6%] md:right-auto md:left-[60.8%] top-6 md:top-8 text-[#fe1e34] font-bold'
+              : 'hidden md:inline-block left-[68.2%] top-[74px] text-[#e7e4ee]'
+          } pointer-events-auto absolute hover:text-white transition-colors after:content-[''] after:block after:h-px after:bg-[#e7e4ee] after:scale-x-0 hover:after:scale-x-100 after:origin-right hover:after:origin-left after:transition-transform after:duration-[450ms] after:ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap`}
         >
-          LET&apos;S TALK
+          {embeddedOfferMode ? 'CLAIM $100 SLOT ↓' : "LET'S TALK"}
         </button>
       </div>
 
@@ -1897,20 +1918,20 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
         />
       </div>
 
-      {/* GIANT MONOSPACE SCRAMBLING TITLE (Left 29%, Top 85.7% desktop; Centered, Top 78% mobile) */}
+      {/* GIANT MONOSPACE SCRAMBLING TITLE (Left 29%, Top 85.7% desktop; Centered, Top 76.5% mobile) */}
       <div
         ref={titleElRef}
-        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 md:left-[29%] md:translate-x-0 top-[78%] md:top-[85.7%] -translate-y-1/2 z-20 font-mono font-normal tracking-[0.02em] whitespace-pre text-center md:text-left text-[#e7e4ee] transition-opacity duration-500 ${
+        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 md:left-[29%] md:translate-x-0 top-[76.5%] md:top-[85.7%] -translate-y-1/2 z-20 font-mono font-normal tracking-[0.02em] whitespace-pre text-center md:text-left text-[#e7e4ee] transition-opacity duration-500 max-w-[92vw] overflow-hidden text-ellipsis ${
           isGridMode ? 'opacity-0' : 'opacity-100'
         }`}
-        style={{ fontSize: 'clamp(24px, 4.5vw, 74px)' }}
+        style={{ fontSize: 'clamp(19px, 4.5vw, 74px)' }}
       >
         {slots[0]?.code || sectorName.toUpperCase()}
       </div>
 
       {/* PROGRESS RULE, SLIDING 1x7px TICK & FULL-SECTOR COUNTER / STEPPERS */}
       <div
-        className={`absolute left-1/2 -translate-x-1/2 md:left-[57.1%] md:translate-x-0 top-[84.5%] md:top-[89.7%] -translate-y-1/2 z-20 flex items-center gap-3 transition-opacity duration-500 ${
+        className={`absolute left-1/2 -translate-x-1/2 md:left-[57.1%] md:translate-x-0 top-[85%] md:top-[89.7%] -translate-y-1/2 z-20 flex items-center gap-3 transition-opacity duration-500 ${
           isGridMode ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
         }`}
       >
@@ -2019,14 +2040,16 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
           <span>SFX</span>
         </button>
 
-        {/* Active Sector Hub Label (Left 29.1%, hidden on mobile) */}
-        <button
-          type="button"
-          onClick={() => setSectorMenuOpen((o) => !o)}
-          className="hidden md:inline-block pointer-events-auto absolute left-[29.1%] bottom-0 text-[#e7e4ee]/70 hover:text-[#e7e4ee] transition-colors whitespace-nowrap"
-        >
-          {sectorName.toUpperCase()} HUB
-        </button>
+        {/* Active Sector Hub Label (Left 29.1%, hidden on mobile and in embeddedOfferMode) */}
+        {!embeddedOfferMode && (
+          <button
+            type="button"
+            onClick={() => setSectorMenuOpen((o) => !o)}
+            className="hidden md:inline-block pointer-events-auto absolute left-[29.1%] bottom-0 text-[#e7e4ee]/70 hover:text-[#e7e4ee] transition-colors whitespace-nowrap"
+          >
+            {sectorName.toUpperCase()} HUB
+          </button>
+        )}
 
         {/* Studio Mark Centered at 50% */}
         <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-0 text-[#e7e4ee]/85 whitespace-nowrap">

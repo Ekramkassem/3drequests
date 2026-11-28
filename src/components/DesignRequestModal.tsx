@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { soundFX } from '../utils/soundFX.ts';
+import { ImageAttachmentUploader } from './ui/ImageAttachmentUploader.tsx';
 
 interface DesignRequestModalProps {
   isOpen: boolean;
@@ -381,6 +382,7 @@ export const DesignRequestModal: React.FC<DesignRequestModalProps> = ({
     referenceLinks: '',
     desiredOutcome: 'Ready-to-use 3D model and studio visuals',
     fileAttachmentName: '',
+    fileAttachmentDataUrl: '',
     budgetRange: '',
     desiredTimeline: 'Standard Sprint (2–4 Days)',
     additionalRequirements: '',
@@ -642,6 +644,7 @@ export const DesignRequestModal: React.FC<DesignRequestModalProps> = ({
       desiredTimeline: formData.desiredTimeline || chosenTier.timelineValue,
       projectDescription: formData.projectDescription,
       fileAttachmentName: formData.fileAttachmentName,
+      fileAttachmentDataUrl: formData.fileAttachmentDataUrl || undefined,
       requiresNda: formData.requiresNda,
       name: formData.name,
       email: formData.email,
@@ -1584,30 +1587,18 @@ export const DesignRequestModal: React.FC<DesignRequestModalProps> = ({
                               Sketch or reference photo{' '}
                               <span className="text-[#8e8a9c] font-normal">(Optional)</span>
                             </span>
-                            <label
-                              onMouseEnter={() => soundFX.playHover()}
-                              className="h-11 px-3.5 rounded-[12px] border border-dashed border-white/[0.22] hover:border-[#22d3ee]/75 bg-black/24 backdrop-blur-md flex items-center gap-2.5 cursor-pointer transition-colors"
-                            >
-                              {formData.fileAttachmentName ? (
-                                <Paperclip className="w-4 h-4 text-[#22d3ee] shrink-0" />
-                              ) : (
-                                <Upload className="w-4 h-4 text-[#fe1e34] shrink-0" />
-                              )}
-                              <span className="text-xs text-[#d4d2d9] truncate">
-                                {formData.fileAttachmentName || 'Attach image, sketch, or 3D file'}
-                              </span>
-                              <input
-                                type="file"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) {
-                                    soundFX.playPowerup(true);
-                                    setFormData((prev) => ({ ...prev, fileAttachmentName: file.name }));
-                                  }
-                                }}
-                              />
-                            </label>
+                            <ImageAttachmentUploader
+                              value={formData.fileAttachmentName}
+                              compact={true}
+                              label="Upload image, sketch, or 3D file"
+                              onChange={(summaryName, info) => {
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  fileAttachmentName: summaryName,
+                                  fileAttachmentDataUrl: info?.previewDataUrl || '',
+                                }));
+                              }}
+                            />
                           </div>
                         </motion.div>
 

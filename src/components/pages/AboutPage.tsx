@@ -1,8 +1,13 @@
 import React from 'react';
 import { PageType } from '../../types.ts';
-import { STUDIO_PRINCIPLES, TESTIMONIALS, CHARACTER_BUST_IMAGE } from '../../data/studioData.ts';
+import { STUDIO_PRINCIPLES, TESTIMONIALS } from '../../data/studioData.ts';
 import { ArrowUpRight, Quote } from 'lucide-react';
 import { motion } from 'framer-motion';
+
+const DESIGNER_LOGO_IMAGE =
+  'https://cdn.prod.website-files.com/673baf427ea09334b3368b57/673bb65c24264ec64360f41f_logo%20%D9%81%D9%82%D8%B4.png';
+const DESIGNER_PORTRAIT_IMAGE =
+  'https://cdn.prod.website-files.com/673baf427ea09334b3368b57/673c8e79dd12d3fdfcb13c2d_Untitled%20design%20(7)-p-800.png';
 
 interface AboutPageProps {
   onNavigate: (page: PageType) => void;
@@ -47,27 +52,40 @@ export const AboutPage: React.FC<AboutPageProps> = ({
       {/* Philosophy & Striking Visual Split */}
       <section className="max-w-7xl mx-auto px-6 sm:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          {/* Striking Supporting Visual */}
+          {/* Founder Portrait Card (Matched from Home Page) */}
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             whileInView={{ opacity: 1, scale: 1 }}
             viewport={{ once: true, margin: '-60px' }}
             transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-            className="lg:col-span-5 relative rounded-[14.4px] overflow-hidden bg-[#171617] border border-[#262525] aspect-[4/5] shadow-svz-inset"
+            className="lg:col-span-5 relative rounded-[16px] overflow-hidden bg-[#171617] border border-[#262525] aspect-[4/5] shadow-svz-inset group"
           >
             <img
-              src={CHARACTER_BUST_IMAGE}
-              alt="Etherea Android Sculpture Study"
+              src={DESIGNER_PORTRAIT_IMAGE}
+              alt="Youssef Sharma — Founder & Lead 3D Designer"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover object-top transition-transform duration-700 group-hover:scale-105"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-transparent to-transparent opacity-85" />
-            <div className="absolute bottom-6 left-6 right-6">
-              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#fe1e34] block">
-                Sculptural Study
+            <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-[#080808]/25 to-transparent opacity-90" />
+            <div className="absolute top-5 left-5">
+              <div className="w-11 h-11 rounded-xl bg-black/55 backdrop-blur-md border border-white/15 p-2 flex items-center justify-center shadow-lg">
+                <img
+                  src={DESIGNER_LOGO_IMAGE}
+                  alt="Founder Emblem"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            </div>
+            <div className="absolute bottom-6 left-6 right-6 space-y-1">
+              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#fe1e34] block font-semibold">
+                Principal Founder &amp; Lead 3D Director
               </span>
-              <span className="text-sm font-semibold text-[#fcfcfc] block mt-0.5">
-                Etherea: Smoked glass cranium & mechanical gold armature
+              <span className="font-display text-lg font-extrabold text-[#fcfcfc] block tracking-tight">
+                YOUSSEF SHARMA
+              </span>
+              <span className="text-xs text-[#d4d2d2] block font-light">
+                Industrial Designer, Digital Sculptor &amp; 3D Production Lead
               </span>
             </div>
           </motion.div>

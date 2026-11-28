@@ -18,9 +18,9 @@ import {
   Clock,
   MapPin,
   Lock,
-  Upload,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { ImageAttachmentUploader } from '../ui/ImageAttachmentUploader.tsx';
 
 interface ContactPageProps {
   onNavigate: (page: PageType) => void;
@@ -52,6 +52,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
     referenceLinks: '',
     desiredOutcome: 'Production-ready 3D master CAD and key visuals',
     fileAttachmentName: '',
+    fileAttachmentDataUrl: '',
     budgetRange: '$12,000 – $25,000',
     desiredTimeline: 'Standard Sprint (2–3 Weeks)',
     additionalRequirements: '',
@@ -116,6 +117,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
       desiredTimeline: formData.desiredTimeline,
       projectDescription: formData.projectDescription,
       fileAttachmentName: formData.fileAttachmentName,
+      fileAttachmentDataUrl: formData.fileAttachmentDataUrl || undefined,
       requiresNda: formData.requiresNda,
       name: formData.name,
       email: formData.email,
@@ -395,25 +397,24 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   )}
                 </div>
 
-                {/* File Attachment Upload */}
-                <div className="p-4 rounded-[8px] border border-dashed border-[#262525] hover:border-[#fe1e34] bg-[#080808]/60 text-center transition-colors">
-                  <label className="cursor-pointer block">
-                    <Upload className="w-5 h-5 text-[#fe1e34] mx-auto mb-1" />
-                    <span className="text-xs text-[#d4d2d2] block">
-                      {formData.fileAttachmentName
-                        ? formData.fileAttachmentName
-                        : 'Attach CAD or Reference Files (.step, .stl, .pdf, .zip)'}
-                    </span>
-                    <span className="text-[10px] font-mono text-[#525252] block">Encrypted transfer up to 500MB</span>
-                    <input
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) setFormData({ ...formData, fileAttachmentName: file.name });
-                      }}
-                    />
-                  </label>
+                {/* File / Image Reference Upload */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-[#d4d2d2] block">
+                    Reference Image, Sketch, or CAD Attachment (Optional)
+                  </span>
+                  <ImageAttachmentUploader
+                    value={formData.fileAttachmentName}
+                    accentColor="red"
+                    label="Attach Reference Image, Sketch, or 3D File (.png, .jpg, .stl, .step, .pdf, .zip)"
+                    sublabel="Live visual preview for images · Saved directly to Studio Database & Email"
+                    onChange={(summaryName, info) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        fileAttachmentName: summaryName,
+                        fileAttachmentDataUrl: info?.previewDataUrl || '',
+                      }))
+                    }
+                  />
                 </div>
 
                 {/* Mutual NDA Checkbox */}
@@ -458,10 +459,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                     <div>
                       <span className="text-[#525252] block text-[10px] font-mono uppercase">Direct Line</span>
                       <a
-                        href="mailto:commissions@3drequests.studio"
+                        href="mailto:info@3drequests.com"
                         className="hover:text-[#fcfcfc] transition-colors font-medium"
                       >
-                        commissions@3drequests.studio
+                        info@3drequests.com
                       </a>
                     </div>
                   </div>
@@ -469,8 +470,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   <div className="flex items-start gap-3 text-[#d4d2d2]">
                     <Clock className="w-4 h-4 text-[#fe1e34] shrink-0 mt-0.5" />
                     <div>
-                      <span className="text-[#525252] block text-[10px] font-mono uppercase">Triage Hours</span>
-                      <span>08:00 – 19:00 GMT · Mon–Fri (SLA guaranteed)</span>
+                      <span className="text-[#525252] block text-[10px] font-mono uppercase">Studio Hours</span>
+                      <span>08:00 – 19:00 GMT · Mon–Fri</span>
                     </div>
                   </div>
 
@@ -478,7 +479,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                     <MapPin className="w-4 h-4 text-[#fe1e34] shrink-0 mt-0.5" />
                     <div>
                       <span className="text-[#525252] block text-[10px] font-mono uppercase">Studio Hubs</span>
-                      <span>London · Zurich · Remote Global Client Direct</span>
+                      <span>Global Remote Client Direct</span>
                     </div>
                   </div>
                 </div>

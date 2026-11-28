@@ -32,6 +32,7 @@ export const CLIENT_REQUEST_LIMITS = {
   TIMELINE_MAX: 120,
   DESC_MAX: 4000,
   FILE_NAME_MAX: 240,
+  FILE_DATA_URL_MAX: 260000,
   NAME_MAX: 120,
   EMAIL_MAX: 160,
   COMPANY_MAX: 160,
@@ -39,6 +40,16 @@ export const CLIENT_REQUEST_LIMITS = {
   GMAIL_ID_MAX: 128,
   EMAIL_ERROR_MAX: 400,
 } as const;
+
+const VALID_IMAGE_DATA_URL_REGEX =
+  /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function sanitizeImageAttachmentDataUrl(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > CLIENT_REQUEST_LIMITS.FILE_DATA_URL_MAX) return '';
+  return VALID_IMAGE_DATA_URL_REGEX.test(trimmed) ? trimmed : '';
+}
 
 export function escapeHtml(raw: string): string {
   return raw
@@ -97,6 +108,8 @@ export function sanitizeClientRequestForFirestore(
         .slice(0, CLIENT_REQUEST_LIMITS.ADDONS_MAX_ITEMS)
     : [];
 
+  const cleanDataUrl = sanitizeImageAttachmentDataUrl(record.fileAttachmentDataUrl);
+
   return {
     id: record.id.slice(0, CLIENT_REQUEST_LIMITS.ID_MAX),
     referenceCode: clampString(record.referenceCode, CLIENT_REQUEST_LIMITS.REF_MAX) || 'REQ-000000',
@@ -113,6 +126,7 @@ export function sanitizeClientRequestForFirestore(
     desiredTimeline: clampString(record.desiredTimeline, CLIENT_REQUEST_LIMITS.TIMELINE_MAX),
     projectDescription: clampString(record.projectDescription, CLIENT_REQUEST_LIMITS.DESC_MAX),
     fileAttachmentName: clampString(record.fileAttachmentName, CLIENT_REQUEST_LIMITS.FILE_NAME_MAX),
+    fileAttachmentDataUrl: cleanDataUrl,
     requiresNda: Boolean(record.requiresNda),
     name: clampString(record.name, CLIENT_REQUEST_LIMITS.NAME_MAX),
     email: clampString(record.email, CLIENT_REQUEST_LIMITS.EMAIL_MAX),
@@ -134,6 +148,51 @@ export interface FormattedClientRequestEmail {
   mailtoHref: string;
 }
 
+function parseDataUrlForMimeAttachment(
+  dataUrl: string | undefined,
+  rawName: string | undefined,
+  referenceCode: string
+): {
+  mimeType: string;
+  base64Payload: string;
+  wrappedBase64: string;
+  cleanFilename: string;
+  contentId: string;
+} | null {
+  const safeUrl = sanitizeImageAttachmentDataUrl(dataUrl);
+  if (!safeUrl) return null;
+
+  const match = safeUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+
+  const mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+  const base64Payload = match[2];
+  const ext =
+    mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+
+  // Extract clean filename before " (120 KB · Image Reference)"
+  const baseLabel = (rawName || `reference-${referenceCode}`)
+    .split(' (')[0]
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/\.(png|jpe?g|webp|gif)$/i, '')
+    .slice(0, 72) || `reference-${referenceCode}`;
+  const cleanFilename = `${baseLabel}.${ext}`;
+
+  // Wrap base64 at 76 characters per RFC 2045
+  const chunks: string[] = [];
+  for (let i = 0; i < base64Payload.length; i += 76) {
+    chunks.push(base64Payload.slice(i, i + 76));
+  }
+
+  return {
+    mimeType,
+    base64Payload,
+    wrappedBase64: chunks.join('\r\n'),
+    cleanFilename,
+    contentId: `refimg_${referenceCode.replace(/[^a-zA-Z0-9]/g, '')}@3drequests.studio`,
+  };
+}
+
 export function formatClientRequestEmail(
   req: ClientRequestRecord,
   recipientEmail: string = DEFAULT_REQUEST_RECIPIENT_EMAIL
@@ -149,6 +208,11 @@ export function formatClientRequestEmail(
 
   const addonsList = req.addons && req.addons.length > 0 ? req.addons.join(', ') : 'Core Sprint Only';
   const submittedAt = new Date(req.createdAtMs || Date.now()).toUTCString();
+  const parsedImageAttachment = parseDataUrlForMimeAttachment(
+    req.fileAttachmentDataUrl,
+    req.fileAttachmentName,
+    req.referenceCode
+  );
 
   const textLines = [
     `3D REQUESTS STUDIO — NEW CLIENT REQUEST (${req.referenceCode})`,
@@ -161,7 +225,11 @@ export function formatClientRequestEmail(
     `Estimated Budget:  ${req.budgetRange || 'Not specified'}`,
     `Desired Timeline:  ${req.desiredTimeline || 'Not specified'}`,
     `Mutual NDA:        ${req.requiresNda ? 'Requested prior to file inspection' : 'Not requested'}`,
-    req.fileAttachmentName ? `Attachment:        ${req.fileAttachmentName}` : null,
+    req.fileAttachmentName
+      ? `Attachment:        ${req.fileAttachmentName}${
+          parsedImageAttachment ? ` [Attached as ${parsedImageAttachment.cleanFilename} & saved to Firestore DB]` : ''
+        }`
+      : null,
     ``,
     `CLIENT CONTACT DETAILS`,
     `----------------------`,
@@ -205,6 +273,15 @@ export function formatClientRequestEmail(
   const safeNarrative = escapeHtml(req.projectDescription).replace(/\n/g, '<br />');
   const safeNda = req.requiresNda ? 'Mutual NDA Requested' : 'Standard Confidentiality';
   const safeTimestamp = escapeHtml(submittedAt);
+
+  const inlineImageHtml = parsedImageAttachment
+    ? `<div style="margin-top:20px;padding:16px;background:#0b0b0d;border:1px solid #242224;border-radius:10px;">
+         <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:#22d3ee;font-weight:700;margin-bottom:10px;">
+           Uploaded Reference Image (${escapeHtml(parsedImageAttachment.cleanFilename)})
+         </div>
+         <img src="cid:${parsedImageAttachment.contentId}" alt="${escapeHtml(parsedImageAttachment.cleanFilename)}" style="max-width:100%;height:auto;border-radius:8px;border:1px solid #282628;display:block;" />
+       </div>`
+    : '';
 
   const htmlBody = `<!doctype html>
 <html>
@@ -279,6 +356,8 @@ export function formatClientRequestEmail(
             <div style="font-size:14px;line-height:1.65;color:#e7e4ee;">${safeNarrative}</div>
           </div>
 
+          ${inlineImageHtml}
+
           <div style="margin-top:24px;text-align:left;">
             <a href="mailto:${safeEmail}?subject=${encodeURIComponent(`Re: ${subject}`)}" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#fe1e34;color:#ffffff;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1.2px;text-decoration:none;">
               Reply to ${safeName}
@@ -296,30 +375,72 @@ export function formatClientRequestEmail(
   </body>
 </html>`;
 
-  const boundary = `=_3dr_${req.referenceCode.replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}`;
-  const rawMime = [
-    `To: ${to}`,
-    replyTo ? `Reply-To: ${replyTo}` : null,
-    `Subject: ${encodeRfc2047Subject(subject)}`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    '',
-    `--${boundary}`,
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: 8bit',
-    '',
-    textLines,
-    '',
-    `--${boundary}`,
-    'Content-Type: text/html; charset="UTF-8"',
-    'Content-Transfer-Encoding: 8bit',
-    '',
-    htmlBody,
-    '',
-    `--${boundary}--`,
-  ]
-    .filter((line): line is string => line !== null)
-    .join('\r\n');
+  const altBoundary = `=_3dr_alt_${req.referenceCode.replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}`;
+  let rawMime: string;
+
+  if (parsedImageAttachment) {
+    const mixedBoundary = `=_3dr_mix_${req.referenceCode.replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}`;
+    rawMime = [
+      `To: ${to}`,
+      replyTo ? `Reply-To: ${replyTo}` : null,
+      `Subject: ${encodeRfc2047Subject(subject)}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+      '',
+      `--${mixedBoundary}`,
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      '',
+      `--${altBoundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      textLines,
+      '',
+      `--${altBoundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      htmlBody,
+      '',
+      `--${altBoundary}--`,
+      '',
+      `--${mixedBoundary}`,
+      `Content-Type: ${parsedImageAttachment.mimeType}; name="${parsedImageAttachment.cleanFilename}"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-ID: <${parsedImageAttachment.contentId}>`,
+      `Content-Disposition: attachment; filename="${parsedImageAttachment.cleanFilename}"`,
+      '',
+      parsedImageAttachment.wrappedBase64,
+      '',
+      `--${mixedBoundary}--`,
+    ]
+      .filter((line): line is string => line !== null)
+      .join('\r\n');
+  } else {
+    rawMime = [
+      `To: ${to}`,
+      replyTo ? `Reply-To: ${replyTo}` : null,
+      `Subject: ${encodeRfc2047Subject(subject)}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      '',
+      `--${altBoundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      textLines,
+      '',
+      `--${altBoundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      htmlBody,
+      '',
+      `--${altBoundary}--`,
+    ]
+      .filter((line): line is string => line !== null)
+      .join('\r\n');
+  }
 
   const mailtoHref = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(textLines)}`;
 

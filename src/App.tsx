@@ -8,6 +8,7 @@ import { PortfolioPage } from './components/pages/PortfolioPage.tsx';
 import { AboutPage } from './components/pages/AboutPage.tsx';
 import { ContactPage } from './components/pages/ContactPage.tsx';
 import { CrmDashboardPage } from './components/pages/CrmDashboardPage.tsx';
+import { BlackFridayCharactersPage } from './components/pages/BlackFridayCharactersPage.tsx';
 import { ProjectDetailModal } from './components/ProjectDetailModal.tsx';
 import { DesignRequestModal } from './components/DesignRequestModal.tsx';
 import { StudioSplashScreen } from './components/StudioSplashScreen.tsx';
@@ -21,9 +22,12 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 
 function resolvePageFromHash(raw: string): PageType | null {
-  const cleaned = raw.replace('#', '').split('?')[0].toLowerCase();
-  if (cleaned === 'cms') return 'crm';
-  if (['home', 'services', 'portfolio', 'about', 'contact', 'crm'].includes(cleaned)) {
+  const cleaned = raw.replace(/^[#/]+/, '').split('?')[0].replace(/\/+$/, '').toLowerCase();
+  if (cleaned === 'cms' || cleaned === 'admin') return 'crm';
+  if (cleaned === 'blackfriday' || cleaned === 'bf' || cleaned === 'bf60') return 'black-friday';
+  if (
+    ['home', 'services', 'portfolio', 'about', 'contact', 'crm', 'black-friday'].includes(cleaned)
+  ) {
     return cleaned as PageType;
   }
   return null;
@@ -31,7 +35,11 @@ function resolvePageFromHash(raw: string): PageType | null {
 
 function resolveInitialPage(): PageType {
   if (typeof window === 'undefined') return 'home';
-  return resolvePageFromHash(window.location.hash) || 'home';
+  return (
+    resolvePageFromHash(window.location.hash) ||
+    resolvePageFromHash(window.location.pathname) ||
+    'home'
+  );
 }
 
 function resolveSectorFromHash(raw: string): PortfolioCategory | null {
@@ -58,7 +66,10 @@ function StudioAppShell() {
   const [briefingType, setBriefingType] = useState<string | undefined>(undefined);
   const [briefingBudget, setBriefingBudget] = useState<string | undefined>(undefined);
   const [showSplash, setShowSplash] = useState<boolean>(
-    () => !shouldSkipSplash() && resolveInitialPage() !== 'portfolio'
+    () =>
+      !shouldSkipSplash() &&
+      resolveInitialPage() !== 'portfolio' &&
+      resolveInitialPage() !== 'black-friday'
   );
   const [is3dReady, setIs3dReady] = useState<boolean>(false);
   const [portfolioTargetSector, setPortfolioTargetSector] = useState<PortfolioCategory | null>(() =>
@@ -93,7 +104,7 @@ function StudioAppShell() {
 
   const handleNavigate = (page: PageType) => {
     setCurrentPage(page);
-    if (page === 'portfolio') {
+    if (page === 'portfolio' || page === 'black-friday') {
       setShowSplash(false);
       setPortfolioTargetSector(null);
     }
@@ -143,8 +154,8 @@ function StudioAppShell() {
       {/* Fixed Scroll-Scrubbed 3D Video Background (20s ping-pong loop when request form is open) */}
       <ScrollVideoBackground autoPlayPingPong={isBriefingOpen} cycleDurationSec={20} />
 
-      {/* Minimal Brand-Aligned 3D Studio Entry Splash Transition (excluded from Portfolio page) */}
-      {showSplash && currentPage !== 'portfolio' && (
+      {/* Minimal Brand-Aligned 3D Studio Entry Splash Transition (excluded from Portfolio & Black Friday pages) */}
+      {showSplash && currentPage !== 'portfolio' && currentPage !== 'black-friday' && (
         <StudioSplashScreen
           onComplete={handleSplashComplete}
           is3dReady={is3dReady}
@@ -218,6 +229,14 @@ function StudioAppShell() {
               <CrmDashboardPage
                 onNavigate={handleNavigate}
                 onPreviewProject={handleSelectProject}
+              />
+            )}
+
+            {currentPage === 'black-friday' && (
+              <BlackFridayCharactersPage
+                onNavigate={handleNavigate}
+                onSelectProject={handleSelectProject}
+                onOpenPortfolioSector={handleOpenPortfolioSector}
               />
             )}
           </motion.div>

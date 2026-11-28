@@ -1,6 +1,24 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-Q9VBX1C4QL"></script>
+    <script>
+      (function () {
+        var h = (window.location.hash || '').replace(/^[#/]+/, '').split('?')[0].toLowerCase();
+        var p = (window.location.pathname || '').replace(/^\/+/, '').split('/')[0].toLowerCase();
+        if (h === 'crm' || h === 'cms' || h === 'admin' || p === 'crm' || p === 'cms' || p === 'admin') {
+          window['ga-disable-G-Q9VBX1C4QL'] = true;
+        }
+        window.dataLayer = window.dataLayer || [];
+        function gtag() {
+          window.dataLayer.push(arguments);
+        }
+        window.gtag = gtag;
+        gtag('js', new Date());
+        gtag('config', 'G-Q9VBX1C4QL', { send_page_view: false });
+      })();
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#080808" />

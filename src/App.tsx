@@ -10,6 +10,7 @@ import {
   PortfolioCmsProvider,
   usePortfolioCms,
 } from './context/PortfolioCmsContext.tsx';
+import { trackPageView, trackPortfolioProjectView } from './utils/analytics.ts';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const HomePage = lazy(() =>
@@ -195,7 +196,15 @@ function StudioAppShell() {
       document.head.appendChild(canonicalLink);
     }
     canonicalLink.setAttribute('href', canonicalUrl);
-  }, [currentPage]);
+
+    // Track SPA hash/route page view in GA4 (strictly skips /#crm admin route)
+    trackPageView({
+      page: currentPage,
+      title: seo.title,
+      canonicalPath: seo.path,
+      sector: currentPage === 'portfolio' ? portfolioTargetSector : null,
+    });
+  }, [currentPage, portfolioTargetSector]);
 
   // Synchronize hash in URL for bookmarking and browser navigation
   useEffect(() => {
@@ -246,6 +255,7 @@ function StudioAppShell() {
 
   const handleSelectProject = (project: ProjectItem) => {
     setSelectedProject(project);
+    trackPortfolioProjectView(project, currentPage);
   };
 
   const handleCommissionProject = (project: ProjectItem) => {

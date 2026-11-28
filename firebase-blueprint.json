@@ -136,6 +136,18 @@
           },
           "maxItems": 20
         },
+        "removeHeroBackground": {
+          "type": "boolean",
+          "description": "Whether Cloudinary AI background removal (/e_background_removal/f_webp,q_auto/) is enabled for the primary hero image."
+        },
+        "galleryRemoveBackground": {
+          "type": "array",
+          "description": "Per-image boolean flags aligned with galleryImages enabling Cloudinary AI background removal.",
+          "items": {
+            "type": "boolean"
+          },
+          "maxItems": 20
+        },
         "summary": {
           "type": "string",
           "description": "Short project subtitle/summary.",

@@ -11,6 +11,7 @@ const app = initializeApp(firebaseConfig);
 
 // Bind explicitly to named Firestore database when provisioned, otherwise default
 const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const firestoreDatabaseId = configuredDbId || '(default)';
 export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -43,8 +44,12 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  code?: string;
   operationType: OperationType;
   path: string | null;
+  dbId: string;
+  online: boolean;
+  userAgent: string;
   authInfo: {
     userId: string | undefined;
     email: string | null | undefined;
@@ -60,13 +65,52 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function logMobileFirebaseError(
+  context: string,
+  error: unknown,
+  extra?: Record<string, unknown>
+): string {
+  const errObj = error as { code?: string; message?: string; name?: string } | null;
+  const code = errObj?.code || errObj?.name || 'unknown';
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+  const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'server';
+
+  console.error(`[Firebase Mobile/Runtime Error] ${context}`, {
+    code,
+    message: rawMessage,
+    dbId: firestoreDatabaseId,
+    online,
+    userAgent,
+    authUid: auth.currentUser?.uid || null,
+    authEmail: auth.currentUser?.email || null,
+    ...extra,
+  });
+
+  if (!online) {
+    return 'Your device appears to be offline. Please check your internet connection and retry.';
+  }
+  if (code === 'permission-denied') {
+    return `Permission denied reading ${context}. Check Firestore security rules.`;
+  }
+  if (code === 'unavailable' || rawMessage.toLowerCase().includes('offline')) {
+    return `Firestore is temporarily unreachable from this browser (${code}). Please retry.`;
+  }
+  return `${context} failed (${code}): ${rawMessage}`;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
+  const errObj = error as { code?: string; message?: string } | null;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
+    code: errObj?.code,
+    dbId: firestoreDatabaseId,
+    online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'server',
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -93,11 +137,13 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const errObj = error as { code?: string; message?: string } | null;
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('the client is offline') || errObj?.code === 'unavailable') {
+      logMobileFirebaseError('Firestore connectivity check', error, { path: 'test/connection' });
       return false;
     }
-    // Permission-denied or not-found means connectivity to Firestore succeeded
+    // Permission-denied or not-found means connectivity to the Firestore server succeeded
     return true;
   }
 }

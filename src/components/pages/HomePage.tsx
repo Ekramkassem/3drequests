@@ -14,7 +14,6 @@ import { motion, useScroll, useTransform, useSpring, useReducedMotion } from 'fr
 import { PrecisionManifestoSection } from '../PrecisionManifestoSection.tsx';
 import { PinnedDisciplinesDeck } from '../PinnedDisciplinesDeck.tsx';
 import { EmblematicaIntegratedSections } from '../EmblematicaIntegratedSections.tsx';
-import { CHARACTER_BUST_IMAGE, LATTICE_IMAGE } from '../../data/studioData.ts';
 import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
 import { resolveCrmSectorHeroImage } from '../../utils/portfolioCmsMath.ts';
 
@@ -46,7 +45,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [, setCurrentScrollProgress] = useState<number>(0);
 
   const shouldReduceMotion = useReducedMotion();
-  const { publishedSectors, publishedProjects } = usePortfolioCms();
+  const { publishedSectors, publishedProjects, isLoadingPortfolio } = usePortfolioCms();
 
   const characterSectorHeroImg = useMemo(
     () =>
@@ -54,7 +53,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         publishedSectors,
         publishedProjects,
         ['character'],
-        CHARACTER_BUST_IMAGE,
+        '',
         1
       ),
     [publishedSectors, publishedProjects]
@@ -66,7 +65,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         publishedSectors,
         publishedProjects,
         ['sculpt', '3dprint', 'prototyping'],
-        LATTICE_IMAGE,
+        '',
         4,
         ['character']
       ),
@@ -411,12 +410,18 @@ export const HomePage: React.FC<HomePageProps> = ({
                 onClick={() => onNavigate('black-friday')}
                 className="group relative rounded-[18px] overflow-hidden border border-white/20 bg-[#14121d] aspect-[4/5] shadow-2xl cursor-pointer"
               >
-                <img
-                  src={characterSectorHeroImg}
-                  alt="Custom 3D Character Design & Sculpting"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                />
+                {isLoadingPortfolio || !characterSectorHeroImg ? (
+                  <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.1] via-white/[0.03] to-transparent" />
+                ) : (
+                  <img
+                    src={characterSectorHeroImg}
+                    alt="Custom 3D Character Design & Sculpting"
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                  />
+                )}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
                 <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#fe1e34] text-white text-[9px] font-mono font-extrabold uppercase tracking-wider">
                   $100 · SAVE $150
@@ -436,12 +441,18 @@ export const HomePage: React.FC<HomePageProps> = ({
                 onClick={() => onNavigate('black-friday')}
                 className="group relative rounded-[18px] overflow-hidden border border-white/20 bg-[#14121d] aspect-[4/5] shadow-2xl cursor-pointer"
               >
-                <img
-                  src={sculptingSectorHeroImg}
-                  alt="High-Detail Collectible 3D Print Sculpting"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                />
+                {isLoadingPortfolio || !sculptingSectorHeroImg ? (
+                  <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.1] via-white/[0.03] to-transparent" />
+                ) : (
+                  <img
+                    src={sculptingSectorHeroImg}
+                    alt="High-Detail Collectible 3D Print Sculpting"
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                  />
+                )}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
                 <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#22d3ee] text-[#041317] text-[9px] font-mono font-extrabold uppercase tracking-wider">
                   CODE: BF60

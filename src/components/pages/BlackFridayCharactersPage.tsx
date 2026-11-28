@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ClientRequestRecord,
   PageType,
@@ -362,6 +363,9 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
   const {
     publishedProjects,
     publishedSectors,
+    isLoadingPortfolio,
+    fetchError,
+    retrySync,
     defaultRecipientEmail,
     submitClientRequest,
   } = usePortfolioCms();
@@ -587,8 +591,221 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
     document.body.appendChild(script);
   }, [paypalClientId]);
 
+  const heroCtaRef = useRef<HTMLButtonElement | null>(null);
+  const morphPortalBtnRef = useRef<HTMLButtonElement | null>(null);
+  const morphInlineLabelRef = useRef<HTMLSpanElement | null>(null);
+  const morphCircleLabelRef = useRef<HTMLSpanElement | null>(null);
+  const morphRingRef = useRef<HTMLSpanElement | null>(null);
+  const dismissedByClickRef = useRef(false);
+  const clickScrollLockUntilRef = useRef(0);
+  const [isMorphDetached, setIsMorphDetached] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let rafId = 0;
+    let isFirstFrame = true;
+    let isFloating = false;
+    let currentP = 0;
+    let animFromP = 0;
+    let animToP = 0;
+    let animStartTime = 0;
+    let animDuration = 460;
+    let visibilityP = 1;
+    let detachedState = false;
+    let isHovered = false;
+    let lastScrollY = window.scrollY || window.pageYOffset || 0;
+    let launchRect: { x: number; y: number; w: number; h: number } | null = null;
+    const startTime = performance.now();
+
+    const portalBtn = morphPortalBtnRef.current;
+    const onEnter = () => {
+      isHovered = true;
+    };
+    const onLeave = () => {
+      isHovered = false;
+    };
+    portalBtn?.addEventListener('mouseenter', onEnter);
+    portalBtn?.addEventListener('mouseleave', onLeave);
+
+    const tick = (now: number) => {
+      const btn = morphPortalBtnRef.current;
+      const anchor = heroCtaRef.current;
+      const inlineLabel = morphInlineLabelRef.current;
+      const circleLabel = morphCircleLabelRef.current;
+      const ringEl = morphRingRef.current;
+      const anchorRect = anchor?.getBoundingClientRect();
+      const checkoutRect = checkoutSectionRef.current?.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      const currentScrollY = window.scrollY || window.pageYOffset || 0;
+
+      // Once at or past the reservation form, the button has done its job and hides
+      const isAtForm = checkoutRect ? checkoutRect.top < vh * 0.78 : false;
+
+      // Only re-enable after a click once the user actively scrolls back UP away from the form
+      if (
+        dismissedByClickRef.current &&
+        now > clickScrollLockUntilRef.current &&
+        !isAtForm &&
+        currentScrollY < lastScrollY - 2
+      ) {
+        dismissedByClickRef.current = false;
+      }
+      lastScrollY = currentScrollY;
+
+      if (anchorRect) {
+        // Binary threshold with hysteresis in the upper half of the viewport:
+        // one scroll past the trigger plays the complete morph to circle,
+        // one scroll back up plays the complete morph back to the inline button.
+        const enterFloatY = vh * 0.30;
+        const exitFloatY = vh * 0.36;
+        const minLaunchY = Math.max(72, vh * 0.10);
+
+        if (isFirstFrame) {
+          isFirstFrame = false;
+          if (anchorRect.top < enterFloatY) {
+            isFloating = true;
+            currentP = 1;
+            animFromP = 1;
+            animToP = 1;
+          }
+        } else if (!isFloating && anchorRect.top < enterFloatY) {
+          isFloating = true;
+          animFromP = currentP;
+          animToP = 1;
+          animStartTime = now;
+          animDuration = 460;
+          launchRect = {
+            x: anchorRect.left,
+            y: Math.max(anchorRect.top, minLaunchY),
+            w: Math.max(anchorRect.width, 160),
+            h: Math.max(anchorRect.height, 42),
+          };
+        } else if (isFloating && anchorRect.top > exitFloatY) {
+          isFloating = false;
+          dismissedByClickRef.current = false;
+          animFromP = currentP;
+          animToP = 0;
+          animStartTime = now;
+          animDuration = 400;
+          launchRect = null;
+        }
+      }
+
+      // Smooth time-based transition (never pauses halfway on partial scroll)
+      if (shouldReduceMotion) {
+        currentP = animToP;
+      } else if (currentP !== animToP) {
+        const rawT = Math.min(1, Math.max(0, (now - animStartTime) / animDuration));
+        const easedT =
+          rawT < 0.5
+            ? 4 * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        currentP = animFromP + (animToP - animFromP) * easedT;
+        if (rawT >= 1) {
+          currentP = animToP;
+        }
+      }
+
+      const shouldHideFloating = paypalModalOpen || isAtForm || dismissedByClickRef.current;
+      const targetVis = shouldHideFloating ? 0 : 1;
+      if (shouldReduceMotion) {
+        visibilityP = targetVis;
+      } else {
+        const visDiff = targetVis - visibilityP;
+        if (Math.abs(visDiff) < 0.005) {
+          visibilityP = targetVis;
+        } else {
+          visibilityP += visDiff * 0.18;
+        }
+      }
+
+      const shouldDetach = currentP > 0.002 || isFloating;
+      if (shouldDetach !== detachedState) {
+        detachedState = shouldDetach;
+        setIsMorphDetached(shouldDetach);
+      }
+
+      if (btn && anchorRect) {
+        if (!shouldDetach || visibilityP <= 0.01) {
+          btn.style.opacity = '0';
+          btn.style.pointerEvents = 'none';
+        } else {
+          const isMobile = window.innerWidth < 640;
+          const circleSize = isMobile ? 70 : 76;
+          const margin = isMobile ? 20 : 28;
+          const minLaunchY = Math.max(72, vh * 0.10);
+
+          const e = currentP;
+
+          // When launching into the circle, fly smoothly from the captured launch spot.
+          // When returning back up, track the live inline anchor so it lands pixel-perfectly.
+          const origin =
+            isFloating && launchRect
+              ? launchRect
+              : {
+                  x: anchorRect.left,
+                  y: Math.max(anchorRect.top, minLaunchY),
+                  w: Math.max(anchorRect.width, 160),
+                  h: Math.max(anchorRect.height, 42),
+                };
+
+          const endX = margin;
+          const endY = vh - circleSize - margin;
+
+          const floatBob =
+            !shouldReduceMotion && currentP > 0.95
+              ? Math.sin((now - startTime) * 0.0026) * 3.5 * ((currentP - 0.95) / 0.05)
+              : 0;
+
+          const x = origin.x + (endX - origin.x) * e;
+          const y = origin.y + (endY - origin.y) * e + floatBob;
+          const w = origin.w + (circleSize - origin.w) * e;
+          const h = origin.h + (circleSize - origin.h) * e;
+          const r = 14 + (circleSize / 2 - 14) * e;
+          const hoverScale = isHovered ? 1.07 : 1;
+          const appearScale = 0.78 + 0.22 * visibilityP;
+
+          btn.style.opacity = visibilityP.toFixed(3);
+          btn.style.pointerEvents = visibilityP > 0.5 ? 'auto' : 'none';
+          btn.style.width = `${w.toFixed(2)}px`;
+          btn.style.height = `${h.toFixed(2)}px`;
+          btn.style.borderRadius = `${r.toFixed(2)}px`;
+          btn.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${(hoverScale * appearScale).toFixed(3)})`;
+
+          if (ringEl) {
+            ringEl.style.borderRadius = `${r.toFixed(2)}px`;
+          }
+
+          // Cross-fade labels smoothly across the midpoint of the morph
+          if (inlineLabel) {
+            const inlineAlpha = Math.max(0, 1 - e / 0.42);
+            inlineLabel.style.opacity = inlineAlpha.toFixed(3);
+            inlineLabel.style.transform = `scale(${(0.86 + 0.14 * inlineAlpha).toFixed(3)})`;
+          }
+          if (circleLabel) {
+            const circleAlpha = Math.max(0, Math.min(1, (e - 0.38) / 0.44));
+            circleLabel.style.opacity = circleAlpha.toFixed(3);
+            circleLabel.style.transform = `scale(${(0.78 + 0.22 * circleAlpha).toFixed(3)})`;
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      portalBtn?.removeEventListener('mouseenter', onEnter);
+      portalBtn?.removeEventListener('mouseleave', onLeave);
+    };
+  }, [paypalModalOpen, shouldReduceMotion]);
+
   const scrollToCheckout = useCallback(() => {
     soundFX.playSelect();
+    dismissedByClickRef.current = true;
+    clickScrollLockUntilRef.current = performance.now() + 900;
     triggerFormNeonPulse(1.0, true);
     checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.setTimeout(() => {
@@ -1121,7 +1338,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                       initial={{ scale: 0.88, opacity: 0.5 }}
                       animate={{ scale: 1, opacity: 1 }}
                       data-testid="bf-hero-price"
-                      className="font-display text-5xl sm:text-6xl font-extrabold text-[#fcfcfc] tracking-tight tabular-nums drop-shadow-[0_4px_24px_rgba(254,30,52,0.4)]"
+                      className="font-display text-5xl sm:text-6xl font-normal text-[#fcfcfc] tracking-tight tabular-nums drop-shadow-[0_4px_24px_rgba(254,30,52,0.4)]"
                     >
                       ${formatDisplayPrice(activePrice)}
                     </motion.span>
@@ -1169,11 +1386,12 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                 </motion.button>
               </div>
 
-              {/* Selected Compact CTA Button ('Claim Your Slot' with reduced width & rich animations) */}
+              {/* Selected CTA Button — seamlessly hands off to the real-time scroll-morphing portal button */}
               <motion.button
+                ref={heroCtaRef}
                 type="button"
                 animate={
-                  shouldReduceMotion
+                  shouldReduceMotion || isMorphDetached
                     ? undefined
                     : {
                         y: [0, -2.5, 0],
@@ -1189,11 +1407,17 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                         ease: 'easeInOut',
                       }
                 }
-                whileHover={{ scale: 1.06, y: -3 }}
-                whileTap={{ scale: 0.95 }}
-                onMouseEnter={() => soundFX.playHover()}
+                whileHover={isMorphDetached ? undefined : { scale: 1.06, y: -3 }}
+                whileTap={isMorphDetached ? undefined : { scale: 0.95 }}
+                onMouseEnter={() => {
+                  if (!isMorphDetached) soundFX.playHover();
+                }}
                 onClick={scrollToCheckout}
-                className="group relative overflow-hidden w-fit self-start py-3 px-5 rounded-[14px] bg-gradient-to-r from-[#fe1e34] via-[#ff2e44] to-[#e11d48] text-white font-display text-xs sm:text-sm font-extrabold uppercase tracking-[0.04em] border border-white/35 shadow-[0_0_28px_rgba(254,30,52,0.65),0_0_14px_rgba(34,211,238,0.28),inset_0_1px_1px_rgba(255,255,255,0.5)] hover:shadow-[0_0_46px_rgba(254,30,52,0.95),0_0_24px_rgba(34,211,238,0.55)] transition-shadow inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                tabIndex={isMorphDetached ? -1 : 0}
+                aria-hidden={isMorphDetached}
+                className={`group relative overflow-hidden w-fit self-start py-3 px-5 rounded-[14px] bg-gradient-to-r from-[#fe1e34] via-[#ff2e44] to-[#e11d48] text-white font-display text-xs sm:text-sm font-extrabold uppercase tracking-[0.04em] border border-white/35 shadow-[0_0_28px_rgba(254,30,52,0.65),0_0_14px_rgba(34,211,238,0.28),inset_0_1px_1px_rgba(255,255,255,0.5)] hover:shadow-[0_0_46px_rgba(254,30,52,0.95),0_0_24px_rgba(34,211,238,0.55)] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+                  isMorphDetached ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                }`}
               >
                 {/* Continuous sweeping holographic sheen */}
                 <span
@@ -1755,22 +1979,50 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
         </motion.div>
 
         <div className="relative w-full h-[74vh] sm:h-[84vh] min-h-[540px] max-h-[860px] rounded-[24px] sm:rounded-[32px] overflow-hidden border border-white/[0.22] bg-[#0b0a0f]/65 backdrop-blur-xl shadow-[0_30px_100px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.25)]">
-          <VektorSectorGallery
-            sectorId="character"
-            sectorName={characterSector.label || 'Characters'}
-            sectorSubtitle={characterSector.subtitle || '3D Characters & Collectibles'}
-            projects={characterProjects}
-            categories={characterGalleryCategories}
-            visibility={1}
-            externalScrollDeltaRef={characterScrollDeltaRef}
-            revealNonce={1}
-            embeddedOfferMode={true}
-            defaultPalette="RED"
-            onSelectCategory={() => {}}
-            onSelectProject={onSelectProject}
-            onRequestClick={scrollToCheckout}
-            onReplayRibbon={() => {}}
-          />
+          {isLoadingPortfolio && characterProjects.length === 0 ? (
+            <div className="h-full w-full p-6 sm:p-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-center">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div
+                  key={`char-skeleton-${idx}`}
+                  className="h-[360px] sm:h-[440px] rounded-[20px] bg-white/[0.05] border border-white/10 p-4 flex flex-col justify-between animate-pulse"
+                >
+                  <div className="flex-1 rounded-[14px] bg-white/[0.06]" />
+                  <div className="pt-4 space-y-2">
+                    <div className="h-4 w-2/3 rounded bg-white/10" />
+                    <div className="h-3 w-1/2 rounded bg-white/[0.06]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : !isLoadingPortfolio && fetchError && characterProjects.length === 0 ? (
+            <div className="h-full w-full flex flex-col items-center justify-center p-8 text-center space-y-4">
+              <p className="text-sm font-mono text-red-200 max-w-md">{fetchError}</p>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="px-5 py-2.5 rounded-[10px] bg-[#fe1e34] hover:bg-[#dc192c] text-white text-xs font-mono font-bold uppercase tracking-wider transition-colors"
+              >
+                Retry Live Sync
+              </button>
+            </div>
+          ) : (
+            <VektorSectorGallery
+              sectorId="character"
+              sectorName={characterSector.label || 'Characters'}
+              sectorSubtitle={characterSector.subtitle || '3D Characters & Collectibles'}
+              projects={characterProjects}
+              categories={characterGalleryCategories}
+              visibility={1}
+              externalScrollDeltaRef={characterScrollDeltaRef}
+              revealNonce={1}
+              embeddedOfferMode={true}
+              defaultPalette="RED"
+              onSelectCategory={() => {}}
+              onSelectProject={onSelectProject}
+              onRequestClick={scrollToCheckout}
+              onReplayRibbon={() => {}}
+            />
+          )}
         </div>
       </motion.section>
 
@@ -1812,22 +2064,50 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
         </motion.div>
 
         <div className="relative w-full h-[74vh] sm:h-[84vh] min-h-[540px] max-h-[860px] rounded-[24px] sm:rounded-[32px] overflow-hidden border border-white/[0.22] bg-[#0b0a0f]/65 backdrop-blur-xl shadow-[0_30px_100px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.25)]">
-          <VektorSectorGallery
-            sectorId={(sculptingSector.id || '3dprint') as PortfolioCategory}
-            sectorName={sculptingSector.label || '3D Sculpting'}
-            sectorSubtitle={sculptingSector.subtitle || 'Digital Sculpting & 3D Print Masters'}
-            projects={sculptingProjects}
-            categories={sculptingGalleryCategories}
-            visibility={1}
-            externalScrollDeltaRef={sculptingScrollDeltaRef}
-            revealNonce={2}
-            embeddedOfferMode={true}
-            defaultPalette="BLUE"
-            onSelectCategory={() => {}}
-            onSelectProject={onSelectProject}
-            onRequestClick={scrollToCheckout}
-            onReplayRibbon={() => {}}
-          />
+          {isLoadingPortfolio && sculptingProjects.length === 0 ? (
+            <div className="h-full w-full p-6 sm:p-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-center">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div
+                  key={`sculpt-skeleton-${idx}`}
+                  className="h-[360px] sm:h-[440px] rounded-[20px] bg-white/[0.05] border border-white/10 p-4 flex flex-col justify-between animate-pulse"
+                >
+                  <div className="flex-1 rounded-[14px] bg-white/[0.06]" />
+                  <div className="pt-4 space-y-2">
+                    <div className="h-4 w-2/3 rounded bg-white/10" />
+                    <div className="h-3 w-1/2 rounded bg-white/[0.06]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : !isLoadingPortfolio && fetchError && sculptingProjects.length === 0 ? (
+            <div className="h-full w-full flex flex-col items-center justify-center p-8 text-center space-y-4">
+              <p className="text-sm font-mono text-red-200 max-w-md">{fetchError}</p>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="px-5 py-2.5 rounded-[10px] bg-[#22d3ee] hover:bg-[#3ce0f7] text-[#051317] text-xs font-mono font-bold uppercase tracking-wider transition-colors"
+              >
+                Retry Live Sync
+              </button>
+            </div>
+          ) : (
+            <VektorSectorGallery
+              sectorId={(sculptingSector.id || '3dprint') as PortfolioCategory}
+              sectorName={sculptingSector.label || '3D Sculpting'}
+              sectorSubtitle={sculptingSector.subtitle || 'Digital Sculpting & 3D Print Masters'}
+              projects={sculptingProjects}
+              categories={sculptingGalleryCategories}
+              visibility={1}
+              externalScrollDeltaRef={sculptingScrollDeltaRef}
+              revealNonce={2}
+              embeddedOfferMode={true}
+              defaultPalette="BLUE"
+              onSelectCategory={() => {}}
+              onSelectProject={onSelectProject}
+              onRequestClick={scrollToCheckout}
+              onReplayRibbon={() => {}}
+            />
+          )}
         </div>
       </motion.section>
 
@@ -1850,7 +2130,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
           className="pointer-events-none absolute -inset-6 -z-10 overflow-hidden rounded-[44px] opacity-45 blur-[80px] bg-[conic-gradient(from_120deg_at_50%_50%,rgba(254,30,52,0.48)_0deg,rgba(99,102,241,0.34)_120deg,rgba(34,211,238,0.42)_240deg,rgba(254,30,52,0.48)_360deg)]"
         />
 
-        <div className="relative rounded-[26px] bg-[#0b0a12]/38 bg-gradient-to-br from-white/[0.12] via-[#0c0b14]/34 to-[#07070c]/48 backdrop-blur-2xl backdrop-saturate-150 border border-white/[0.24] shadow-[0_32px_100px_rgba(0,0,0,0.62),inset_0_1px_1px_rgba(255,255,255,0.34)] p-5 sm:p-9 lg:p-11 overflow-hidden">
+        <div className="relative rounded-[26px] bg-[#0b0a12]/20 bg-gradient-to-br from-white/[0.08] via-[#0c0b14]/15 to-[#07070c]/24 backdrop-blur-md backdrop-saturate-125 border border-white/[0.24] shadow-[0_32px_100px_rgba(0,0,0,0.52),inset_0_1px_1px_rgba(255,255,255,0.34)] p-5 sm:p-9 lg:p-11 overflow-hidden">
           {/* 1. Showroom RGB Neon Perimeter Side Lights (Live 60fps Drifting Edge Glow) */}
           <ShowroomEdgeGlowCanvas
             pulseBoostRef={formPulseBoostRef}
@@ -2075,18 +2355,21 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                   )}
                 </div>
 
-                {/* 3. Upload Reference Image / Sketch */}
+                {/* 3. Upload Reference Images / Sketches (Images Only, Multiple Supported) */}
                 <div className="space-y-2">
                   <label className="block text-xs font-mono uppercase tracking-wider text-[#e2dfec]">
-                    3. Upload Reference Image, Sketch, or 3D File{' '}
-                    <span className="text-[#a8a4b8] normal-case">(Optional)</span>
+                    3. Upload Reference Images or Sketches{' '}
+                    <span className="text-[#a8a4b8] normal-case">(Optional · Multiple Images)</span>
                   </label>
                   <ImageAttachmentUploader
                     inputId="bf-image-upload-input"
                     value={attachmentSummary}
                     accentColor="cyan"
-                    label="Upload character reference image, sketch, or 3D file"
-                    sublabel="PNG, JPG, WEBP, GIF, STL, OBJ, FBX, PDF or ZIP"
+                    multiple
+                    imagesOnly
+                    maxFiles={6}
+                    label="Upload character reference images or sketches"
+                    sublabel="PNG, JPG, WEBP, or GIF only · Up to 6 images"
                     onChange={(summary, info) => {
                       setAttachmentSummary(summary);
                       setAttachmentInfo(info);
@@ -2191,7 +2474,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
               </div>
 
               {/* Right 5 Columns: Frosted Glass Checkout Summary + Code BF60 + PayPal Sandbox Guest Checkout */}
-              <div className="lg:col-span-5 relative flex flex-col justify-between rounded-[22px] bg-white/[0.05] bg-gradient-to-b from-white/[0.11] via-[#0e0d18]/45 to-black/50 backdrop-blur-2xl border border-white/[0.22] p-5 sm:p-7 space-y-6 shadow-[0_20px_60px_rgba(0,0,0,0.5),inset_0_1px_1px_rgba(255,255,255,0.3)]">
+              <div className="lg:col-span-5 relative flex flex-col justify-between rounded-[22px] bg-white/[0.04] bg-gradient-to-b from-white/[0.09] via-[#0e0d18]/22 to-black/28 backdrop-blur-md border border-white/[0.22] p-5 sm:p-7 space-y-6 shadow-[0_20px_60px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.3)]">
                 <div className="space-y-5">
                   {/* Live 2/5 Slots Left Urgency Header inside Checkout */}
                   <div className="rounded-[14px] bg-[#fe1e34]/15 backdrop-blur-md border border-[#fe1e34]/50 p-3.5 space-y-2 shadow-[0_0_24px_rgba(254,30,52,0.2)]">
@@ -2317,7 +2600,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                       <div className="text-right">
                         <span
                           data-testid="bf-checkout-total"
-                          className="font-display text-3xl font-extrabold text-[#fcfcfc] tabular-nums"
+                          className="font-display text-3xl font-normal px-0 ml-0 mr-[33px] text-[#fcfcfc] tabular-nums"
                         >
                           ${formatUsdFixed(activePrice)}
                         </span>
@@ -2328,17 +2611,38 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
 
                   {attachmentInfo?.previewDataUrl && (
                     <div className="flex items-center gap-3 p-2.5 rounded-[12px] bg-white/[0.06] border border-white/15">
-                      <img
-                        src={attachmentInfo.previewDataUrl}
-                        alt={attachmentInfo.fileName}
-                        className="w-10 h-10 rounded-lg object-cover border border-white/20"
-                      />
+                      {attachmentInfo.items && attachmentInfo.items.length > 1 ? (
+                        <div className="flex -space-x-2 shrink-0">
+                          {attachmentInfo.items.slice(0, 3).map((item) => (
+                            <img
+                              key={item.id}
+                              src={item.previewDataUrl}
+                              alt={item.fileName}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-9 h-9 rounded-lg object-cover border border-white/30 bg-[#0c0b12]"
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <img
+                          src={attachmentInfo.previewDataUrl}
+                          alt={attachmentInfo.fileName}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-10 h-10 rounded-lg object-cover border border-white/20 shrink-0"
+                        />
+                      )}
                       <div className="min-w-0 flex-1">
                         <span className="text-[10px] font-mono uppercase text-emerald-300 block">
-                          Reference Image Attached
+                          {attachmentInfo.items && attachmentInfo.items.length > 1
+                            ? `${attachmentInfo.items.length} Reference Images Attached`
+                            : 'Reference Image Attached'}
                         </span>
                         <span className="text-xs text-[#fcfcfc] truncate block">
-                          {attachmentInfo.fileName}
+                          {attachmentInfo.items && attachmentInfo.items.length > 1
+                            ? attachmentInfo.items.map((i) => i.fileName).join(', ')
+                            : attachmentInfo.fileName}
                         </span>
                       </div>
                     </div>
@@ -2346,9 +2650,9 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                 </div>
 
                 {/* PayPal Official Checkout Button */}
-                <div className="space-y-3 pt-2">
+                <div className="space-y-3 pt-2 flex flex-col items-center">
                   {checkoutError && (
-                    <div className="p-3 rounded-[10px] bg-[#fe1e34]/20 border border-[#fe1e34]/60 text-xs text-[#ff8593]">
+                    <div className="w-full p-3 rounded-[10px] bg-[#fe1e34]/20 border border-[#fe1e34]/60 text-xs text-[#ff8593]">
                       {checkoutError}
                     </div>
                   )}
@@ -2360,7 +2664,7 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
                     data-testid="bf-paypal-checkout-btn"
                     disabled={isCreatingOrder}
                     onClick={handleInitiatePayPalCheckout}
-                    className="w-full py-3.5 px-5 rounded-[14px] bg-[#FFC439] hover:bg-[#f7bb2b] text-[#003087] font-display text-base font-extrabold tracking-tight shadow-[0_12px_34px_rgba(255,196,57,0.35)] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                    className="w-full sm:w-auto sm:min-w-[250px] sm:max-w-[290px] py-3 px-6 rounded-[12px] bg-[#FFC439] hover:bg-[#f7bb2b] text-[#003087] font-display text-sm sm:text-[15px] font-extrabold tracking-tight shadow-[0_12px_34px_rgba(255,196,57,0.35)] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     <span className="italic font-black text-lg tracking-tighter">
                       <span className="text-[#003087]">Pay</span>
@@ -2510,6 +2814,58 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
           </div>
         )}
       </AnimatePresence>
+      {/* Persistent Real-Time Scroll-Morphing Floating Circular 'Claim Now' Button */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <button
+            ref={morphPortalBtnRef}
+            type="button"
+            aria-label="Claim Now"
+            onMouseEnter={() => soundFX.playHover()}
+            onClick={scrollToCheckout}
+            style={{
+              opacity: 0,
+              pointerEvents: 'none',
+              borderRadius: '14px',
+              willChange: 'transform, width, height, border-radius',
+            }}
+            className="fixed top-0 left-0 z-[120] group overflow-hidden bg-gradient-to-br from-[#fe1e34] via-[#ff2e44] to-[#c8143b] text-white font-display font-extrabold uppercase border border-white/40 shadow-[0_10px_32px_rgba(254,30,52,0.68),0_0_18px_rgba(34,211,238,0.32),inset_0_1px_1px_rgba(255,255,255,0.55)] hover:shadow-[0_12px_46px_rgba(254,30,52,0.95),0_0_24px_rgba(34,211,238,0.58)] flex items-center justify-center text-center cursor-pointer select-none"
+          >
+            {/* Continuous sweeping holographic sheen */}
+            <span
+              aria-hidden="true"
+              className="animate-neon-sweep pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/40 to-transparent"
+            />
+            {/* Inner neon rim ring that morphs border-radius in lockstep */}
+            <span
+              ref={morphRingRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-[#22d3ee]/65"
+              style={{ borderRadius: '14px' }}
+            />
+            {/* Outgoing Hero Pill Content (fades smoothly during first half of morph) */}
+            <span
+              ref={morphInlineLabelRef}
+              className="pointer-events-none absolute inset-0 z-10 inline-flex items-center justify-center gap-2 text-xs sm:text-sm tracking-[0.04em] whitespace-nowrap"
+              style={{ opacity: 1 }}
+            >
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+              <span>Claim Your Slot</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </span>
+            {/* Incoming Circular Floating Content — ONLY 'Claim Now' text */}
+            <span
+              ref={morphCircleLabelRef}
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-2 text-[11px] sm:text-xs tracking-[0.06em] leading-[1.12] text-center"
+              style={{ opacity: 0 }}
+            >
+              Claim
+              <br />
+              Now
+            </span>
+          </button>,
+          document.body
+        )}
     </div>
   );
 };

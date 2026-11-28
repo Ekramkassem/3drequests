@@ -1,6 +1,8 @@
 import React from 'react';
 import { PageType } from '../../types.ts';
 import { DETAILED_SERVICES } from '../../data/studioData.ts';
+import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
+import { resolveCrmSectorHeroImage } from '../../utils/portfolioCmsMath.ts';
 import { ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -9,10 +11,21 @@ interface ServicesPageProps {
   onRequestClick: (preselectedType?: string) => void;
 }
 
+const SERVICE_SECTOR_HINTS: Record<string, string[]> = {
+  'product-modeling': ['product'],
+  'character-sculpting-service': ['character', 'sculpt'],
+  'industrial-mechanical': ['industrial', 'mechanical'],
+  '3d-printing-prototyping': ['3dprint', 'prototyping'],
+  'animation-motion-service': ['animation', 'motion'],
+  'architectural-visualization': ['architecture', 'spatial'],
+  'game-ready-assets': ['game-assets', 'game'],
+  'custom-3d-production': ['experimental', 'custom'],
+};
+
 export const ServicesPage: React.FC<ServicesPageProps> = ({
-  onNavigate,
   onRequestClick,
 }) => {
+  const { publishedSectors, publishedProjects, isLoadingPortfolio } = usePortfolioCms();
   return (
     <div className="space-y-28 md:space-y-40 pb-28 pt-28 sm:pt-36">
       {/* Services Exhibition Header */}
@@ -48,6 +61,13 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       <section className="max-w-7xl mx-auto px-6 sm:px-8 space-y-24">
         {DETAILED_SERVICES.map((service, index) => {
           const isEven = index % 2 === 0;
+          const liveImage = resolveCrmSectorHeroImage(
+            publishedSectors,
+            publishedProjects,
+            SERVICE_SECTOR_HINTS[service.id] || [service.title],
+            '',
+            index
+          );
 
           return (
             <motion.div
@@ -68,12 +88,18 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
                   isEven ? 'order-1' : 'order-1 lg:order-2'
                 }`}
               >
-                <img
-                  src={service.image}
-                  alt={service.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-                />
+                {isLoadingPortfolio || !liveImage ? (
+                  <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-transparent" />
+                ) : (
+                  <img
+                    src={liveImage}
+                    alt={service.title}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                  />
+                )}
                 <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-transparent to-transparent opacity-80" />
                 <div className="absolute top-4 left-4 text-[10px] font-mono text-[#fcfcfc] bg-[#080808]/85 backdrop-blur-sm px-3 py-1.5 rounded-[4px] border border-[#262525] flex items-center gap-1.5">
                   <span className="w-1 h-1 rounded-full bg-[#fe1e34]" />

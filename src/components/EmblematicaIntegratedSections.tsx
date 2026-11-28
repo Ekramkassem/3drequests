@@ -15,13 +15,6 @@ import {
   computeWordIllumination,
   computeWhatWeDoBestStack,
 } from '../utils/emblematicaScrollMath.ts';
-import {
-  SYNTHESIZER_IMAGE,
-  LATTICE_IMAGE,
-  CHARACTER_BUST_IMAGE,
-  CHRONO_ORB_IMAGE,
-  LIQUID_CHROME_IMAGE,
-} from '../data/studioData.ts';
 import { soundFX } from '../utils/soundFX.ts';
 import { ArrowUpRight, X, Check, Sparkles, RotateCcw, ArrowLeft, Layers } from 'lucide-react';
 import { ImageAttachmentUploader } from './ui/ImageAttachmentUploader.tsx';
@@ -206,10 +199,10 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     borderColor: '#D4D2D2',
     badgeBg: '#fe1e34',
     badgeText: '#FFFFFF',
-    image: SYNTHESIZER_IMAGE,
+    image: '',
     sectorCandidates: ['product', 'industrial'],
     fallbackSectorIndex: 0,
-    imageAlt: 'Aura-1 tactile aluminum synthesizer CAD and product visualization',
+    imageAlt: 'Tactile hardware CAD and product visualization',
   },
   {
     num: '[02]',
@@ -225,10 +218,10 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     borderColor: '#ff5263',
     badgeBg: '#080808',
     badgeText: '#FFFFFF',
-    image: LATTICE_IMAGE,
+    image: '',
     sectorCandidates: ['3dprint', 'prototyping', 'print'],
     fallbackSectorIndex: 4,
-    imageAlt: 'Biomorphic cellular SLA 3D printed lattice prototype',
+    imageAlt: 'Additive manufacturing 3D printed prototype',
   },
   {
     num: '[03]',
@@ -244,10 +237,10 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     borderColor: 'rgba(254, 30, 52, 0.45)',
     badgeBg: '#fe1e34',
     badgeText: '#FFFFFF',
-    image: CHARACTER_BUST_IMAGE,
+    image: '',
     sectorCandidates: ['character', 'sculpt'],
     fallbackSectorIndex: 1,
-    imageAlt: 'Etherea cybernetic sculptural character bust in smoked glass and 24k gold',
+    imageAlt: 'Custom sculpted character and collectible',
     hasSpecOverlay: true,
   },
   {
@@ -264,10 +257,10 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     borderColor: '#C5C7CF',
     badgeBg: '#080808',
     badgeText: '#FCFCFC',
-    image: CHRONO_ORB_IMAGE,
+    image: '',
     sectorCandidates: ['game-assets', 'architecture'],
     fallbackSectorIndex: 3,
-    imageAlt: 'Chrono-Core mechanical bronze hero relic with glowing quartz core',
+    imageAlt: 'Commercial lookdev and real-time hero asset',
   },
   {
     num: '[05]',
@@ -283,10 +276,10 @@ const WHAT_WE_DO_CARDS: WhatWeDoCardData[] = [
     borderColor: 'rgba(226, 177, 122, 0.4)',
     badgeBg: '#e2b17a',
     badgeText: '#080808',
-    image: LIQUID_CHROME_IMAGE,
+    image: '',
     sectorCandidates: ['animation', 'motion', 'cgi'],
     fallbackSectorIndex: 5,
-    imageAlt: 'Kinetic liquid chrome ribbon and refractive glass motion study',
+    imageAlt: 'Kinetic liquid simulation and motion study',
   },
 ];
 
@@ -352,8 +345,15 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
   onRequestClick,
 }) => {
   const shouldReduceMotion = !!useReducedMotion();
-  const { publishedSectors, publishedProjects, defaultRecipientEmail, submitClientRequest } =
-    usePortfolioCms();
+  const {
+    publishedSectors,
+    publishedProjects,
+    isLoadingPortfolio,
+    fetchError,
+    retrySync,
+    defaultRecipientEmail,
+    submitClientRequest,
+  } = usePortfolioCms();
 
   const [activeHeroSectorId, setActiveHeroSectorId] = useState<string | null>(null);
   const [isDesktopLayout, setIsDesktopLayout] = useState<boolean>(() =>
@@ -410,7 +410,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
           publishedSectors,
           publishedProjects,
           card.sectorCandidates,
-          card.image,
+          '',
           card.fallbackSectorIndex
         ),
       })),
@@ -719,126 +719,151 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
         {/* Pure Frameless Floating Portfolio Sector Images (Live CRM Database Synced) */}
         {/* Mobile: clean 2-col staggered grid (zero overlap) | Desktop: balanced amphitheater constellation */}
         <div className="relative z-20 grid grid-cols-2 gap-x-5 gap-y-8 px-5 py-10 max-w-[520px] mx-auto w-full md:block md:max-w-[1520px] md:p-0 md:absolute md:inset-0 md:h-full">
-          {heroSectorCollage.map((item, idx) => {
-            const tf = heroSplit.getObjectTransform(item.side, item.depthFactor, item.baseRotate);
-            const isActive = activeHeroSectorId === item.sectorId;
-            const showTooltip = isActive && (!isDesktopLayout || heroSplit.splitProgress < 0.42);
-
-            // On mobile, left column aligns tooltip left, right column aligns right so it never clips off-screen
-            const mobileAlignClass = idx % 2 === 0 ? 'left-0' : 'right-0';
-            const desktopAlignClass =
-              item.tooltipAlign === 'left'
-                ? 'md:left-0 md:right-auto md:translate-x-0'
-                : item.tooltipAlign === 'right'
-                  ? 'md:right-0 md:left-auto md:translate-x-0'
-                  : 'md:left-1/2 md:right-auto md:-translate-x-1/2';
-
-            const tooltipPositionClass =
-              item.tooltipPlacement === 'bottom'
-                ? 'bottom-full mb-2.5 md:bottom-auto md:mb-0 md:top-full md:mt-3'
-                : 'bottom-full mb-2.5 md:mb-3';
-
-            const scrollTransform = isDesktopLayout
-              ? `translate3d(${tf.translateX}px, ${tf.translateY}px, 0) scale(${
-                  isActive ? tf.scale * 1.07 : tf.scale
-                })`
-              : `translate3d(${tf.translateX * 0.16}px, ${idx % 2 === 0 ? -6 : 8}px, 0) scale(${
-                  isActive ? 1.06 : 1
-                })`;
-
-            return (
+          {isLoadingPortfolio && heroSectorCollage.length === 0 ? (
+            HERO_COLLAGE_SLOTS.map((slot, idx) => (
               <div
-                key={item.sectorId}
-                style={{
-                  transform: scrollTransform,
-                  zIndex: isActive ? 60 : undefined,
-                }}
-                onPointerEnter={(e) => {
-                  lastPointerTypeRef.current = e.pointerType || 'mouse';
-                  if (e.pointerType !== 'mouse') return;
-                  cancelHoverClose();
-                  if (activeHeroSectorId !== item.sectorId) {
-                    soundFX.playHover();
-                  }
-                  setActiveHeroSectorId(item.sectorId);
-                }}
-                onPointerLeave={(e) => {
-                  if (e.pointerType === 'mouse') {
-                    scheduleHoverClose();
-                  }
-                }}
-                className={`group relative md:absolute ${item.desktopPosClass} transition-transform duration-300 ease-out`}
+                key={`skeleton-${idx}`}
+                className={`relative md:absolute ${slot.desktopPosClass}`}
               >
-                {/* Continuous Organic Idle Floating Motion (Composes cleanly with scroll-parting) */}
-                <motion.div
-                  animate={
-                    shouldReduceMotion
-                      ? undefined
-                      : {
-                          y: [-item.floatAmpY, item.floatAmpY, -item.floatAmpY],
-                          x: [-item.floatAmpX, item.floatAmpX, -item.floatAmpX],
-                          rotate: [
-                            item.baseRotate - item.floatRot,
-                            item.baseRotate + item.floatRot,
-                            item.baseRotate - item.floatRot,
-                          ],
-                        }
-                  }
-                  transition={
-                    shouldReduceMotion
-                      ? undefined
-                      : {
-                          duration: item.floatDuration,
-                          delay: item.floatDelay,
-                          repeat: Infinity,
-                          ease: 'easeInOut',
-                        }
-                  }
-                  className="relative w-full"
-                >
-                  {/* Pure Frameless Image Trigger — Touch/Click ONLY opens tooltip, NEVER redirects */}
-                  <button
-                    type="button"
-                    data-hero-sector={item.sectorId}
-                    aria-label={item.label}
-                    aria-expanded={showTooltip}
-                    onPointerDown={(e) => {
-                      lastPointerTypeRef.current = e.pointerType || 'mouse';
-                    }}
-                    onFocus={() => {
-                      cancelHoverClose();
-                      setActiveHeroSectorId(item.sectorId);
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      cancelHoverClose();
+                <div className="w-full aspect-[4/3] rounded-[18px] bg-white/[0.06] border border-white/[0.08] animate-pulse shadow-[0_16px_32px_rgba(0,0,0,0.45)]" />
+              </div>
+            ))
+          ) : !isLoadingPortfolio && fetchError && heroSectorCollage.length === 0 ? (
+            <div className="col-span-2 md:absolute md:left-1/2 md:top-1/2 md:-translate-x-1/2 md:-translate-y-1/2 flex flex-col items-center gap-3 p-6 rounded-[18px] bg-[#121116]/90 border border-[#fe1e34]/45 text-center max-w-sm mx-auto">
+              <p className="text-xs font-mono text-red-200">{fetchError}</p>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="px-4 py-2 rounded-full bg-[#fe1e34] hover:bg-[#dc192c] text-white text-[11px] font-mono font-bold uppercase tracking-wider transition-colors"
+              >
+                Retry Live Sync
+              </button>
+            </div>
+          ) : (
+            heroSectorCollage.map((item, idx) => {
+              const tf = heroSplit.getObjectTransform(item.side, item.depthFactor, item.baseRotate);
+              const isActive = activeHeroSectorId === item.sectorId;
+              const showTooltip = isActive && (!isDesktopLayout || heroSplit.splitProgress < 0.42);
+
+              // On mobile, left column aligns tooltip left, right column aligns right so it never clips off-screen
+              const mobileAlignClass = idx % 2 === 0 ? 'left-0' : 'right-0';
+              const desktopAlignClass =
+                item.tooltipAlign === 'left'
+                  ? 'md:left-0 md:right-auto md:translate-x-0'
+                  : item.tooltipAlign === 'right'
+                    ? 'md:right-0 md:left-auto md:translate-x-0'
+                    : 'md:left-1/2 md:right-auto md:-translate-x-1/2';
+
+              const tooltipPositionClass =
+                item.tooltipPlacement === 'bottom'
+                  ? 'bottom-full mb-2.5 md:bottom-auto md:mb-0 md:top-full md:mt-3'
+                  : 'bottom-full mb-2.5 md:mb-3';
+
+              const scrollTransform = isDesktopLayout
+                ? `translate3d(${tf.translateX}px, ${tf.translateY}px, 0) scale(${
+                    isActive ? tf.scale * 1.07 : tf.scale
+                  })`
+                : `translate3d(${tf.translateX * 0.16}px, ${idx % 2 === 0 ? -6 : 8}px, 0) scale(${
+                    isActive ? 1.06 : 1
+                  })`;
+
+              return (
+                <div
+                  key={item.sectorId}
+                  style={{
+                    transform: scrollTransform,
+                    zIndex: isActive ? 60 : undefined,
+                  }}
+                  onPointerEnter={(e) => {
+                    lastPointerTypeRef.current = e.pointerType || 'mouse';
+                    if (e.pointerType !== 'mouse') return;
+                    cancelHoverClose();
+                    if (activeHeroSectorId !== item.sectorId) {
                       soundFX.playHover();
-                      if (lastPointerTypeRef.current === 'mouse') {
-                        // On mouse, hovering already opens the tooltip; clicking keeps it open without redirecting
-                        setActiveHeroSectorId(item.sectorId);
-                      } else {
-                        // On touch/pen, tapping toggles the tooltip cleanly without redirecting
-                        setActiveHeroSectorId((prev) =>
-                          prev === item.sectorId ? null : item.sectorId
-                        );
-                      }
-                    }}
-                    className="relative block w-full bg-transparent border-0 p-0 shadow-none cursor-pointer focus:outline-none"
+                    }
+                    setActiveHeroSectorId(item.sectorId);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'mouse') {
+                      scheduleHoverClose();
+                    }
+                  }}
+                  className={`group relative md:absolute ${item.desktopPosClass} transition-transform duration-300 ease-out`}
+                >
+                  {/* Continuous Organic Idle Floating Motion (Composes cleanly with scroll-parting) */}
+                  <motion.div
+                    animate={
+                      shouldReduceMotion
+                        ? undefined
+                        : {
+                            y: [-item.floatAmpY, item.floatAmpY, -item.floatAmpY],
+                            x: [-item.floatAmpX, item.floatAmpX, -item.floatAmpX],
+                            rotate: [
+                              item.baseRotate - item.floatRot,
+                              item.baseRotate + item.floatRot,
+                              item.baseRotate - item.floatRot,
+                            ],
+                          }
+                    }
+                    transition={
+                      shouldReduceMotion
+                        ? undefined
+                        : {
+                            duration: item.floatDuration,
+                            delay: item.floatDelay,
+                            repeat: Infinity,
+                            ease: 'easeInOut',
+                          }
+                    }
+                    className="relative w-full"
                   >
-                    <img
-                      key={item.image}
-                      src={item.image}
-                      alt={item.label}
-                      referrerPolicy="no-referrer"
-                      draggable={false}
-                      className={`block w-full aspect-[4/3] object-contain bg-transparent transition-all duration-500 ease-out will-change-transform ${
-                        isActive
-                          ? 'scale-[1.09] drop-shadow-[0_24px_38px_rgba(254,30,52,0.45)]'
-                          : 'scale-100 drop-shadow-[0_18px_28px_rgba(0,0,0,0.75)]'
-                      }`}
-                    />
-                  </button>
-                </motion.div>
+                    {/* Pure Frameless Image Trigger — Touch/Click ONLY opens tooltip, NEVER redirects */}
+                    <button
+                      type="button"
+                      data-hero-sector={item.sectorId}
+                      aria-label={item.label}
+                      aria-expanded={showTooltip}
+                      onPointerDown={(e) => {
+                        lastPointerTypeRef.current = e.pointerType || 'mouse';
+                      }}
+                      onFocus={() => {
+                        cancelHoverClose();
+                        setActiveHeroSectorId(item.sectorId);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cancelHoverClose();
+                        soundFX.playHover();
+                        if (lastPointerTypeRef.current === 'mouse') {
+                          setActiveHeroSectorId(item.sectorId);
+                        } else {
+                          setActiveHeroSectorId((prev) =>
+                            prev === item.sectorId ? null : item.sectorId
+                          );
+                        }
+                      }}
+                      className="relative block w-full bg-transparent border-0 p-0 shadow-none cursor-pointer focus:outline-none"
+                    >
+                      {item.image ? (
+                        <img
+                          key={item.image}
+                          src={item.image}
+                          alt={item.label}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          draggable={false}
+                          className={`block w-full aspect-[4/3] object-contain bg-transparent transition-all duration-500 ease-out will-change-transform ${
+                            isActive
+                              ? 'scale-[1.09] drop-shadow-[0_24px_38px_rgba(254,30,52,0.45)]'
+                              : 'scale-100 drop-shadow-[0_18px_28px_rgba(0,0,0,0.75)]'
+                          }`}
+                        />
+                      ) : (
+                        <div className="block w-full aspect-[4/3] rounded-[16px] bg-white/[0.06] border border-white/10 animate-pulse" />
+                      )}
+                    </button>
+                  </motion.div>
 
                 {/* Ultra-Glassy Rounded Tooltip Popup — ONLY Sector Name + Smaller Interactive Glowing "Explore works" Button */}
                 <AnimatePresence>
@@ -914,7 +939,8 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
                 </AnimatePresence>
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
         {/* Bottom Center Studio Proposition Caption */}
@@ -1072,12 +1098,18 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
                     {/* Right 5 Columns: Portfolio Render */}
                     <div className="hidden md:flex md:col-span-5 h-full relative items-center justify-end z-10 min-h-0">
                       <div className="relative w-full h-[320px] lg:h-[340px] rounded-[18px] overflow-hidden border border-black/15 bg-[#121118] shadow-2xl">
-                        <img
-                          src={card.image}
-                          alt={card.imageAlt}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
+                        {isLoadingPortfolio || !card.image ? (
+                          <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-transparent" />
+                        ) : (
+                          <img
+                            src={card.image}
+                            alt={card.imageAlt}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        )}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
 
                         {card.hasSpecOverlay && (

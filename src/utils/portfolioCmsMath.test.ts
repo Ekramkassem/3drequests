@@ -2,16 +2,25 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_PORTFOLIO_SECTORS,
+  applyProjectBgRemovalToSectors,
   slugifyCmsId,
   isValidImageReference,
   mergeSectorsWithOverrides,
   mergeProjectsWithOverrides,
   reorderGalleryImages,
+  reorderBooleanFlags,
+  resolveCrmSectorHeroImage,
   sanitizeSectorPayload,
   sanitizeProjectPayload,
   type RemoteSectorRecord,
   type RemoteProjectRecord,
 } from './portfolioCmsMath.ts';
+import {
+  optimizeCloudinaryUrl,
+  stripCloudinaryAutoTransforms,
+  toCloudinaryThumbnailUrl,
+  isCloudinaryUrl,
+} from './cloudinaryUpload.ts';
 import type { ProjectItem } from '../types.ts';
 
 const SAMPLE_STATIC_PROJECTS: ProjectItem[] = [
@@ -236,5 +245,211 @@ describe('portfolioCmsMath', () => {
     assert.equal(goodProject.payload?.title, 'Updated Halo Headphones');
     assert.equal(goodProject.payload?.categoryLabel, 'Hardware & Audio');
     assert.equal(goodProject.payload?.updatedBy, 'admin-uid');
+  });
+
+  it('optimizeCloudinaryUrl supports two-tier sizing without double-counting AI background removal', () => {
+    const raw = 'https://res.cloudinary.com/scp4btzq/image/upload/v1730000000/3drequests/hero.jpg';
+    const fullOpaque = optimizeCloudinaryUrl(raw, false, 'full');
+    const thumbOpaque = optimizeCloudinaryUrl(raw, false, 'thumbnail');
+    assert.equal(
+      fullOpaque,
+      'https://res.cloudinary.com/scp4btzq/image/upload/f_auto,q_auto/v1730000000/3drequests/hero.jpg'
+    );
+    assert.equal(
+      thumbOpaque,
+      'https://res.cloudinary.com/scp4btzq/image/upload/w_600,c_limit/f_auto,q_auto/v1730000000/3drequests/hero.jpg'
+    );
+    assert.equal(optimizeCloudinaryUrl(fullOpaque), fullOpaque);
+    assert.equal(toCloudinaryThumbnailUrl(fullOpaque), thumbOpaque);
+
+    // Unified transform for BOTH thumbnail and full lightbox when Remove Background is true
+    const bgRemovedFull = optimizeCloudinaryUrl(fullOpaque, true, 'full');
+    const bgRemovedThumb = optimizeCloudinaryUrl(fullOpaque, true, 'thumbnail');
+    assert.equal(
+      bgRemovedFull,
+      'https://res.cloudinary.com/scp4btzq/image/upload/e_background_removal/w_1000,c_limit/f_webp,q_auto/v1730000000/3drequests/hero.jpg'
+    );
+    assert.equal(bgRemovedThumb, bgRemovedFull);
+    assert.equal(toCloudinaryThumbnailUrl(bgRemovedFull), bgRemovedFull);
+
+    // Toggling off restores standard optimization cleanly without duplicating transforms
+    assert.equal(optimizeCloudinaryUrl(bgRemovedFull, false, 'full'), fullOpaque);
+    assert.equal(optimizeCloudinaryUrl(bgRemovedFull, false, 'thumbnail'), thumbOpaque);
+    assert.equal(stripCloudinaryAutoTransforms(bgRemovedFull), raw);
+    assert.equal(stripCloudinaryAutoTransforms(thumbOpaque), raw);
+    assert.equal(isCloudinaryUrl(raw), true);
+    assert.equal(optimizeCloudinaryUrl('/portfolio_assets/hero.jpg', true), '/portfolio_assets/hero.jpg');
+  });
+
+  it('mergeProjectsWithOverrides and sanitizeProjectPayload handle removeHeroBackground and galleryRemoveBackground flags', () => {
+    const raw1 = 'https://res.cloudinary.com/scp4btzq/image/upload/v1730000001/3drequests/frame1.jpg';
+    const raw2 = 'https://res.cloudinary.com/scp4btzq/image/upload/v1730000002/3drequests/frame2.jpg';
+
+    const remoteProjects: RemoteProjectRecord[] = [
+      {
+        id: 'bg-cutout-item',
+        title: 'Cutout Prototype',
+        category: 'product',
+        categoryLabel: 'Product Design',
+        client: 'Studio',
+        year: '2026',
+        heroImage: raw1,
+        removeHeroBackground: true,
+        galleryImages: [raw1, raw2],
+        galleryRemoveBackground: [true, false],
+        summary: 'Transparent background test.',
+        creativeRationale: '',
+        deliverables: [],
+        materials: [],
+        software: [],
+        technicalSpecs: {
+          polycount: '',
+          topologyType: '',
+          textureResolution: '',
+          engineCompatibility: '',
+        },
+        featured: false,
+        isPublished: true,
+        isDeleted: false,
+        sortOrder: 0,
+      },
+    ];
+
+    const merged = mergeProjectsWithOverrides([], remoteProjects, DEFAULT_PORTFOLIO_SECTORS, false);
+    assert.equal(merged.length, 1);
+    assert.equal(
+      merged[0].heroImage,
+      'https://res.cloudinary.com/scp4btzq/image/upload/e_background_removal/w_1000,c_limit/f_webp,q_auto/v1730000001/3drequests/frame1.jpg'
+    );
+    assert.equal(merged[0].removeHeroBackground, true);
+    assert.equal(
+      merged[0].galleryImages[0],
+      'https://res.cloudinary.com/scp4btzq/image/upload/e_background_removal/w_1000,c_limit/f_webp,q_auto/v1730000001/3drequests/frame1.jpg'
+    );
+    assert.equal(
+      merged[0].galleryImages[1],
+      'https://res.cloudinary.com/scp4btzq/image/upload/f_auto,q_auto/v1730000002/3drequests/frame2.jpg'
+    );
+    assert.deepEqual(merged[0].galleryRemoveBackground, [true, false]);
+
+    // Reordering flags stays aligned
+    assert.deepEqual(reorderBooleanFlags([true, false], 2, 0, 1), [false, true]);
+
+    // Sanitizing stores clean standard URLs alongside boolean flags so originals stay untouched
+    const sanitized = sanitizeProjectPayload(merged[0], 'admin-uid');
+    assert.equal(sanitized.error, null);
+    assert.equal(sanitized.payload?.removeHeroBackground, true);
+    assert.deepEqual(sanitized.payload?.galleryRemoveBackground, [true, false]);
+    assert.equal(
+      sanitized.payload?.heroImage,
+      'https://res.cloudinary.com/scp4btzq/image/upload/f_auto,q_auto/v1730000001/3drequests/frame1.jpg'
+    );
+    assert.equal(
+      sanitized.payload?.galleryImages[0],
+      'https://res.cloudinary.com/scp4btzq/image/upload/f_auto,q_auto/v1730000001/3drequests/frame1.jpg'
+    );
+  });
+
+  it('applyProjectBgRemovalToSectors and resolveCrmSectorHeroImage propagate Remove Background to sector cards', () => {
+    const sameUrl = 'https://res.cloudinary.com/scp4btzq/image/upload/v1730000010/3drequests/hero.jpg';
+    const migratedSectorThumb =
+      'https://res.cloudinary.com/scp4btzq/image/upload/v1730000011/3drequests/sectors/character-thumb.jpg';
+    const charProjectHero =
+      'https://res.cloudinary.com/scp4btzq/image/upload/v1730000012/3drequests/projects/ch-01/hero.jpg';
+
+    const baseSectors = mergeSectorsWithOverrides(
+      [],
+      [
+        {
+          id: 'product',
+          label: 'Product Design',
+          subtitle: 'Hardware',
+          thumbnail: sameUrl,
+          iconKey: 'cpu',
+          sortOrder: 0,
+          isPublished: true,
+          isDeleted: false,
+          preferredProjectId: '',
+        },
+        {
+          id: 'character',
+          label: 'Characters',
+          subtitle: 'Sculpts',
+          thumbnail: migratedSectorThumb,
+          iconKey: 'flame',
+          sortOrder: 1,
+          isPublished: true,
+          isDeleted: false,
+          preferredProjectId: 'ch-01-vanguard-recon',
+        },
+      ],
+      false
+    );
+
+    const projects = mergeProjectsWithOverrides(
+      [],
+      [
+        {
+          id: 'prj-01-aether-halo',
+          title: 'Aether Halo',
+          category: 'product',
+          categoryLabel: 'Product Design',
+          client: 'Aether',
+          year: '2026',
+          heroImage: sameUrl,
+          removeHeroBackground: true,
+          galleryImages: [sameUrl],
+          galleryRemoveBackground: [true],
+          summary: '',
+          creativeRationale: '',
+          deliverables: [],
+          materials: [],
+          software: [],
+          technicalSpecs: { polycount: '', topologyType: '', textureResolution: '', engineCompatibility: '' },
+          featured: true,
+          isPublished: true,
+          isDeleted: false,
+          sortOrder: 0,
+        },
+        {
+          id: 'ch-01-vanguard-recon',
+          title: 'Vanguard 09',
+          category: 'character',
+          categoryLabel: 'Characters',
+          client: 'Studio',
+          year: '2026',
+          heroImage: charProjectHero,
+          removeHeroBackground: true,
+          galleryImages: [charProjectHero],
+          galleryRemoveBackground: [true],
+          summary: '',
+          creativeRationale: '',
+          deliverables: [],
+          materials: [],
+          software: [],
+          technicalSpecs: { polycount: '', topologyType: '', textureResolution: '', engineCompatibility: '' },
+          featured: true,
+          isPublished: true,
+          isDeleted: false,
+          sortOrder: 1,
+        },
+      ],
+      baseSectors,
+      false
+    );
+
+    const syncedSectors = applyProjectBgRemovalToSectors(baseSectors, projects);
+    assert.equal(
+      syncedSectors[0].thumbnail,
+      'https://res.cloudinary.com/scp4btzq/image/upload/e_background_removal/w_1000,c_limit/f_webp,q_auto/v1730000010/3drequests/hero.jpg'
+    );
+    assert.equal(
+      syncedSectors[1].thumbnail,
+      'https://res.cloudinary.com/scp4btzq/image/upload/e_background_removal/w_1000,c_limit/f_webp,q_auto/v1730000011/3drequests/sectors/character-thumb.jpg'
+    );
+    assert.equal(
+      resolveCrmSectorHeroImage(syncedSectors, projects, ['product'], ''),
+      'https://res.cloudinary.com/scp4btzq/image/upload/e_background_removal/w_1000,c_limit/f_webp,q_auto/v1730000010/3drequests/hero.jpg'
+    );
   });
 });

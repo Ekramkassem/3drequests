@@ -122,7 +122,10 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Center: Navigation Links */}
           <div className="hidden md:flex items-center gap-5 lg:gap-7">
-            <nav className="flex items-center gap-6 lg:gap-7 px-5 py-1.5 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.07] shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] text-[11px] uppercase tracking-[0.18em] font-medium text-[#d4d2d2]">
+            <nav
+              aria-label="Primary navigation"
+              className="flex items-center gap-6 lg:gap-7 px-5 py-1.5 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.07] shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] text-[11px] uppercase tracking-[0.18em] font-medium text-[#d4d2d2]"
+            >
               {navLinks.map((link) => {
                 const isActive = currentPage === link.page;
                 return (
@@ -231,72 +234,85 @@ export const Header: React.FC<HeaderProps> = ({
                 </motion.button>
               </div>
 
-              {/* Primary Stacked Display Navigation */}
-              <div className="my-auto py-8 space-y-6">
-                <div className="space-y-1.5">
-                  <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#686D78] block">
-                    HOMEPAGE EXHIBITION CHAPTERS
-                  </span>
-                  <div className="flex flex-col space-y-2.5">
-                    {[
-                      { num: '01', title: 'PHILOSOPHY & EXPLODED VIEW', id: 'manifesto-precision', page: 'home' as PageType },
-                      { num: '02', title: '8 CORE 3D DISCIPLINES DECK', id: 'disciplines-deck', page: 'home' as PageType },
-                      { num: '03', title: '4-STAGE PRODUCTION PIPELINE', id: 'production-method', page: 'home' as PageType },
-                      { num: '04', title: '3D PORTFOLIO EXHIBITION', id: undefined, page: 'portfolio' as PageType },
-                    ].map((item, idx) => (
-                      <motion.button
-                        key={`${item.page}-${item.id || idx}`}
-                        initial={{ opacity: 0, x: 25 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ duration: 0.55, delay: 0.08 + idx * 0.05, ease: [0.18, 0.82, 0.22, 1] }}
-                        type="button"
-                        onClick={() => handleNav(item.page, item.id)}
-                        className="group flex items-baseline justify-between text-left py-1.5 border-b border-white/[0.05] hover:border-[#fe1e34]/50 transition-colors"
-                      >
-                        <div className="flex items-baseline gap-3">
-                          <span className="text-[11px] font-mono text-[#fe1e34]">{item.num} //</span>
-                          <span className="font-display text-xl sm:text-2xl md:text-3xl font-extrabold text-[#fcfcfc] group-hover:text-[#fe1e34] tracking-tight transition-colors">
-                            {item.title}
-                          </span>
-                        </div>
-                        <ArrowUpRight className="w-4 h-4 text-[#525252] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Direct Page Routes */}
-                <div className="pt-2 space-y-2">
+              {/* Primary Stacked Pages Navigation */}
+              <div className="my-auto py-8 space-y-8">
+                <div className="space-y-3">
                   <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#686D78] block">
                     STUDIO PAGES
                   </span>
-                  <div className="flex flex-wrap gap-2">
-                    {navLinks.map((link) => (
-                      <button
-                        key={link.page}
-                        type="button"
-                        onClick={() => handleNav(link.page)}
-                        className={`px-4 py-2 rounded-full text-xs font-mono uppercase tracking-wider border transition-all ${
-                          currentPage === link.page
-                            ? 'bg-[#fe1e34] text-white border-[#fe1e34] font-bold'
-                            : 'bg-[#171617] text-[#d4d2d2] border-[#262525] hover:border-[#fe1e34]'
-                        }`}
-                      >
-                        {link.label}
-                      </button>
-                    ))}
-                    <button
+                  <div className="flex flex-col space-y-2.5">
+                    {navLinks.map((link, idx) => {
+                      const isActive = currentPage === link.page;
+                      return (
+                        <motion.button
+                          key={link.page}
+                          initial={{ opacity: 0, x: 25 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{
+                            duration: 0.55,
+                            delay: 0.06 + idx * 0.05,
+                            ease: [0.18, 0.82, 0.22, 1],
+                          }}
+                          type="button"
+                          onClick={() => handleNav(link.page)}
+                          className={`group flex items-baseline justify-between text-left py-2 border-b transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-[#fe1e34]/70'
+                              : 'border-white/[0.06] hover:border-[#fe1e34]/50'
+                          }`}
+                        >
+                          <div className="flex items-baseline gap-3">
+                            <span className="text-[11px] font-mono text-[#fe1e34]">
+                              {String(idx + 1).padStart(2, '0')} //
+                            </span>
+                            <span
+                              className={`font-display text-2xl sm:text-3xl md:text-4xl font-extrabold uppercase tracking-tight transition-colors ${
+                                isActive
+                                  ? 'text-[#fe1e34]'
+                                  : 'text-[#fcfcfc] group-hover:text-[#fe1e34]'
+                              }`}
+                            >
+                              {link.label}
+                            </span>
+                          </div>
+                          <ArrowUpRight
+                            className={`w-5 h-5 transition-all shrink-0 ${
+                              isActive
+                                ? 'text-[#fe1e34]'
+                                : 'text-[#525252] group-hover:text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5'
+                            }`}
+                          />
+                        </motion.button>
+                      );
+                    })}
+
+                    <motion.button
+                      initial={{ opacity: 0, x: 25 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{
+                        duration: 0.55,
+                        delay: 0.06 + navLinks.length * 0.05,
+                        ease: [0.18, 0.82, 0.22, 1],
+                      }}
                       type="button"
                       onClick={() => handleNav('black-friday')}
-                      className={`px-4 py-2 rounded-full text-xs font-mono uppercase tracking-wider border transition-all inline-flex items-center gap-1.5 ${
+                      className={`group flex items-baseline justify-between text-left py-2 border-b transition-colors cursor-pointer ${
                         currentPage === 'black-friday'
-                          ? 'bg-[#fe1e34] text-white border-[#fe1e34] font-bold'
-                          : 'bg-[#fe1e34]/20 text-[#ff8593] border-[#fe1e34]/60 hover:bg-[#fe1e34] hover:text-white font-bold'
+                          ? 'border-[#fe1e34]/80'
+                          : 'border-[#fe1e34]/25 hover:border-[#fe1e34]/70'
                       }`}
                     >
-                      <Flame className="w-3.5 h-3.5" />
-                      <span>Black Friday · 60% OFF ($100)</span>
-                    </button>
+                      <div className="flex items-baseline gap-3">
+                        <span className="text-[11px] font-mono text-[#fe1e34]">
+                          {String(navLinks.length + 1).padStart(2, '0')} //
+                        </span>
+                        <span className="inline-flex items-center gap-2 font-display text-2xl sm:text-3xl md:text-4xl font-extrabold uppercase tracking-tight text-[#ff7b8a] group-hover:text-[#fe1e34] transition-colors">
+                          <Flame className="w-5 h-5 sm:w-6 sm:h-6 text-[#fe1e34] shrink-0" />
+                          <span>Black Friday · 60% OFF</span>
+                        </span>
+                      </div>
+                      <ArrowUpRight className="w-5 h-5 text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+                    </motion.button>
                   </div>
                 </div>
 
@@ -308,11 +324,11 @@ export const Header: React.FC<HeaderProps> = ({
                       setDrawerOpen(false);
                       onRequestClick();
                     }}
-                    className="w-full py-4 px-6 rounded-[12px] bg-[#fe1e34] hover:bg-[#e0192e] text-white font-display text-lg sm:text-xl font-extrabold uppercase tracking-tight flex items-center justify-between shadow-[0_0_30px_rgba(254,30,52,0.4)] transition-all group"
+                    className="w-full py-4 px-6 rounded-[12px] bg-[#fe1e34] hover:bg-[#e0192e] text-white font-display text-lg sm:text-xl font-extrabold uppercase tracking-tight flex items-center justify-between shadow-[0_0_30px_rgba(254,30,52,0.4)] transition-all group cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
                       <Sparkles className="w-5 h-5" />
-                      <span>07 // SUBMIT A 3D REQUEST</span>
+                      <span>SUBMIT A 3D REQUEST</span>
                     </span>
                     <ArrowUpRight className="w-5 h-5 group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform" />
                   </button>

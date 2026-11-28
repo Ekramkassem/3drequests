@@ -22,6 +22,7 @@ import {
   type GlitchSliceStyle,
 } from '../utils/projectShowcaseMath.ts';
 import { createSafeWebGLRenderer } from '../utils/webglSupport.ts';
+import { toCloudinaryThumbnailUrl } from '../utils/cloudinaryUpload.ts';
 
 interface ProjectDetailModalProps {
   project: ProjectItem | null;
@@ -337,6 +338,9 @@ const GLASS_FS = `
 function detectImageHasAlpha(img: HTMLImageElement | undefined, src: string): boolean {
   if (!img) return false;
   const lower = src.toLowerCase();
+  if (lower.includes('/e_background_removal/')) {
+    return true;
+  }
   if (lower.startsWith('data:image/jpeg') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
     return false;
   }
@@ -426,6 +430,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const wheelAccumRef = useRef<number>(0);
   const lastWheelTriggerRef = useRef<number>(0);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const stagePointerDownRef = useRef<boolean>(false);
+  const stagePointerMovedRef = useRef<boolean>(false);
+  const stagePointerOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const modalOpenedAtRef = useRef<number>(0);
+  const suppressNextClickUntilRef = useRef<number>(0);
 
   const texturesMapRef = useRef<Map<string, { tex: THREE.Texture; aspect: number; hasAlpha: boolean }>>(new Map());
   const applyPairRef = useRef<((fromIdx: number, toIdx: number) => void) | null>(null);
@@ -464,26 +473,24 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const stepSlide = useCallback(
     (delta: number, origin?: { x: number; y: number }) => {
       const total = slidesRef.current.length;
+      // Touching or clicking an image strictly cycles images within the SAME project only.
+      // Switching to the next/previous project only happens via the explicit PREV WORK / NEXT WORK buttons.
       if (total <= 1) {
-        // If this project only has 1 image, smoothly jump to adjacent project so scroll/arrows always feel alive!
-        if (delta > 0 && nextProject && nextProject.id !== project?.id) {
-          soundFX.playNextStage();
-          onSelectProject(nextProject);
-        } else if (delta < 0 && prevProject && prevProject.id !== project?.id) {
-          soundFX.playNextStage();
-          onSelectProject(prevProject);
-        }
         return;
       }
       const next = stepSlideIndex(activeSlideIdxRef.current, delta, total);
       goToSlide(next, origin);
     },
-    [goToSlide, nextProject, prevProject, project?.id, onSelectProject]
+    [goToSlide]
   );
 
   // Reset slide index cleanly whenever the selected project changes
   useEffect(() => {
     if (!project) return;
+    modalOpenedAtRef.current = performance.now();
+    stagePointerDownRef.current = false;
+    stagePointerMovedRef.current = false;
+    stagePointerOriginRef.current = null;
     activeSlideIdxRef.current = 0;
     setActiveSlideIdx(0);
     setDisplaySlideIdx(0);
@@ -866,6 +873,15 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return;
+    if (stagePointerDownRef.current && stagePointerOriginRef.current) {
+      const dist = Math.hypot(
+        e.clientX - stagePointerOriginRef.current.x,
+        e.clientY - stagePointerOriginRef.current.y
+      );
+      if (dist > 14) {
+        stagePointerMovedRef.current = true;
+      }
+    }
     mouseTargetRef.current = {
       x: clamp((e.clientX - rect.left) / Math.max(rect.width, 1), 0, 1),
       y: clamp((e.clientY - rect.top) / Math.max(rect.height, 1), 0, 1),
@@ -874,21 +890,37 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement)?.closest('button, a, [data-showcase-ui="true"]')) return;
+
+    const now = performance.now();
+    // Require that this tap/click actually started inside the open modal (blocks mobile touch ghost-clicks
+    // originating from the curved gallery tap that just opened this modal)
+    const originatedInStage = stagePointerDownRef.current;
+    const movedDuringPointer = stagePointerMovedRef.current;
+    stagePointerDownRef.current = false;
+    stagePointerMovedRef.current = false;
+    stagePointerOriginRef.current = null;
+
+    if (!originatedInStage || movedDuringPointer) return;
+    if (now < suppressNextClickUntilRef.current || now - modalOpenedAtRef.current < 160) return;
+
     if (isInfoOpen) {
       setIsInfoOpen(false);
       return;
     }
+    if (slidesRef.current.length <= 1) return;
+
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return;
     const rx = (e.clientX - rect.left) / Math.max(rect.width, 1);
     const ry = (e.clientY - rect.top) / Math.max(rect.height, 1);
-    // Clicking left third goes previous, center/right two-thirds advances — portal blooms right where you clicked!
+    // Clicking left third goes previous, center/right two-thirds advances within the SAME project
     const dir = rx < 0.28 ? -1 : 1;
     stepSlide(dir, { x: rx, y: ry });
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) return;
+    if ((e.target as HTMLElement)?.closest('button, a, [data-showcase-ui="true"]')) return;
     touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
 
@@ -898,8 +930,10 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
     touchStartRef.current = null;
     if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+      suppressNextClickUntilRef.current = performance.now() + 450;
       stepSlide(dx < 0 ? 1 : -1, { x: 0.5, y: 0.5 });
     } else if (Math.abs(dy) > 54 && Math.abs(dy) > Math.abs(dx)) {
+      suppressNextClickUntilRef.current = performance.now() + 450;
       stepSlide(dy < 0 ? 1 : -1, { x: 0.5, y: 0.5 });
     }
   };
@@ -926,10 +960,23 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
       data-project-id={project.id}
       onWheel={handleStageWheel}
       onPointerMove={handlePointerMove}
-      onPointerDown={() => {
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement)?.closest('button, a, [data-showcase-ui="true"]')) {
+          stagePointerDownRef.current = false;
+          return;
+        }
+        stagePointerDownRef.current = true;
+        stagePointerMovedRef.current = false;
+        stagePointerOriginRef.current = { x: e.clientX, y: e.clientY };
         lensHoverTargetRef.current = 1;
       }}
       onPointerUp={() => {
+        lensHoverTargetRef.current = 0;
+      }}
+      onPointerCancel={() => {
+        stagePointerDownRef.current = false;
+        stagePointerMovedRef.current = false;
+        stagePointerOriginRef.current = null;
         lensHoverTargetRef.current = 0;
       }}
       onPointerLeave={() => {
@@ -939,7 +986,9 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
       onClick={handleStageClick}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="fixed inset-0 z-[1000] w-screen h-screen overflow-hidden bg-[#0a0a0f]/75 backdrop-blur-xl text-[#fcfcfc] select-none cursor-pointer"
+      className={`fixed inset-0 z-[1000] w-screen h-screen overflow-hidden bg-[#0a0a0f]/75 backdrop-blur-xl text-[#fcfcfc] select-none ${
+        totalSlides > 1 ? 'cursor-pointer' : 'cursor-default'
+      }`}
     >
       {/* Graceful Uncropped Contain-Fit Image Fallback underneath WebGL Canvas (zero extra background) */}
       {activeSlide && (
@@ -1164,7 +1213,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                   }`}
                 >
                   <img
-                    src={s.image}
+                    src={toCloudinaryThumbnailUrl(s.image)}
                     alt={s.frameLabel}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain bg-transparent p-0.5"
@@ -1210,9 +1259,10 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
           <div className="pointer-events-auto flex items-center gap-3 sm:gap-4 text-[#fcfcfc]">
             <button
               type="button"
+              disabled={totalSlides <= 1}
               onClick={() => stepSlide(-1)}
               aria-label="Previous image"
-              className="p-1 text-white/65 hover:text-[#f5e625] transition-colors"
+              className="p-1 text-white/65 hover:text-[#f5e625] transition-colors disabled:opacity-25 disabled:cursor-default disabled:hover:text-white/65"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
@@ -1227,9 +1277,10 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
             <button
               type="button"
+              disabled={totalSlides <= 1}
               onClick={() => stepSlide(1)}
               aria-label="Next image"
-              className="p-1 text-white/65 hover:text-[#f5e625] transition-colors"
+              className="p-1 text-white/65 hover:text-[#f5e625] transition-colors disabled:opacity-25 disabled:cursor-default disabled:hover:text-white/65"
             >
               <ArrowRight className="w-3.5 h-3.5" />
             </button>

@@ -1,35 +1,40 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import {
-  HERO_SCULPTURE_IMAGE,
-  SYNTHESIZER_IMAGE,
-  CHARACTER_BUST_IMAGE,
-  LIQUID_CHROME_IMAGE,
-  LATTICE_IMAGE,
-  CHRONO_ORB_IMAGE,
-} from '../data/studioData.ts';
+import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
 
 interface StudioSplashScreenProps {
   onComplete: () => void;
   is3dReady?: boolean;
 }
 
-const REEL_ITEMS = [
-  { img: SYNTHESIZER_IMAGE, pass: '01 // NURBS CAD & CMF', label: 'AURA-1 SYNTHESIZER' },
-  { img: CHARACTER_BUST_IMAGE, pass: '02 // SUB-D QUAD TOPOLOGY', label: 'ETHEREA SCULPTURE' },
-  { img: LIQUID_CHROME_IMAGE, pass: '03 // FLIP FLUID SHADER', label: 'LIQUID CHROME STUDY' },
-  { img: LATTICE_IMAGE, pass: '04 // MANIFOLD SLA VOLUME', label: 'BIOMORPHIC LATTICE' },
-  { img: CHRONO_ORB_IMAGE, pass: '05 // KINEMATIC HERO RIG', label: 'CHRONO-CORE RELIC' },
-  { img: HERO_SCULPTURE_IMAGE, pass: '06 // FINAL SPECTRAL BEAUTY', label: 'STUDIO MONOLITH' },
+const REEL_PASSES = [
+  { pass: '01 // NURBS CAD & CMF', label: 'INDUSTRIAL PRODUCT CAD' },
+  { pass: '02 // SUB-D QUAD TOPOLOGY', label: 'CHARACTER SCULPTING' },
+  { pass: '03 // FLIP FLUID SHADER', label: 'ANIMATION & CGI' },
+  { pass: '04 // MANIFOLD SLA VOLUME', label: '3D PRINT PROTOTYPES' },
+  { pass: '05 // KINEMATIC HERO RIG', label: 'GAME-READY ASSETS' },
+  { pass: '06 // FINAL SPECTRAL BEAUTY', label: 'ARCHITECTURAL VISUALS' },
 ];
 
 export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({
   onComplete,
 }) => {
+  const { publishedSectors, publishedProjects } = usePortfolioCms();
   const [progress, setProgress] = useState<number>(0);
   const [reelIndex, setReelIndex] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string>('INITIALIZING GEOMETRIC CORE...');
   const [isExiting, setIsExiting] = useState<boolean>(false);
+
+  const reelItems = useMemo(() => {
+    const cloudUrls = [
+      ...publishedSectors.map((s) => s.thumbnail),
+      ...publishedProjects.map((p) => p.heroImage),
+    ].filter(Boolean);
+    return REEL_PASSES.map((item, idx) => ({
+      ...item,
+      img: cloudUrls.length > 0 ? cloudUrls[idx % cloudUrls.length] : '',
+    }));
+  }, [publishedSectors, publishedProjects]);
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -51,7 +56,7 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({
       const elapsed = performance.now() - startTime;
       const rawProgress = Math.min(Math.round((elapsed / duration) * 100), 100);
 
-      setReelIndex(Math.min(Math.floor((rawProgress / 100) * REEL_ITEMS.length), REEL_ITEMS.length - 1));
+      setReelIndex(Math.min(Math.floor((rawProgress / 100) * reelItems.length), reelItems.length - 1));
 
       setProgress((prev) => {
         const next = Math.max(prev, rawProgress);
@@ -81,7 +86,7 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({
       clearInterval(interval);
       document.body.style.overflow = '';
     };
-  }, [onComplete]);
+  }, [onComplete, reelItems.length]);
 
   const handleSkip = () => {
     setIsExiting(true);
@@ -89,7 +94,7 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({
     setTimeout(onComplete, 420);
   };
 
-  const activeItem = REEL_ITEMS[reelIndex] || REEL_ITEMS[0];
+  const activeItem = reelItems[reelIndex] || reelItems[0];
 
   return (
     <AnimatePresence>
@@ -172,18 +177,25 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({
               </svg>
 
               {/* Rapidly Cycling 3D Object Spotlight */}
-              <div className="relative w-full h-full rounded-full overflow-hidden">
-                <img
-                  src={activeItem.img}
-                  alt={activeItem.label}
-                  className={`w-full h-full object-cover transition-transform duration-150 scale-105 ${
-                    reelIndex % 3 === 0
-                      ? 'contrast-125 brightness-110'
-                      : reelIndex % 3 === 1
-                      ? 'grayscale contrast-150 brightness-95'
-                      : ''
-                  }`}
-                />
+              <div className="relative w-full h-full rounded-full overflow-hidden bg-gradient-to-br from-[#19181c] via-[#100f13] to-[#08080a]">
+                {activeItem.img ? (
+                  <img
+                    src={activeItem.img}
+                    alt={activeItem.label}
+                    decoding="async"
+                    className={`w-full h-full object-cover transition-transform duration-150 scale-105 ${
+                      reelIndex % 3 === 0
+                        ? 'contrast-125 brightness-110'
+                        : reelIndex % 3 === 1
+                        ? 'grayscale contrast-150 brightness-95'
+                        : ''
+                    }`}
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <div className="w-24 h-24 rounded-full border border-[#fe1e34]/40 animate-ping" />
+                  </div>
+                )}
                 {/* Wireframe / Scanline Reticle Overlay */}
                 <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_45%,#080808_100%)]" />
                 <div className="absolute inset-x-0 top-1/2 h-px bg-[#fe1e34]/35" />
@@ -196,9 +208,9 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#171617] border border-[#262525] text-[10px] font-mono text-[#fe1e34] tracking-[0.2em] uppercase">
                 <span>{activeItem.pass}</span>
               </div>
-              <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-[-0.04em] text-[#fcfcfc]">
+              <p className="font-display text-3xl sm:text-5xl font-extrabold tracking-[-0.04em] text-[#fcfcfc]">
                 3D REQUESTS<span className="text-[#fe1e34]">.</span>
-              </h1>
+              </p>
               <p className="font-serif italic text-base sm:text-xl text-[#b5b2b2] tracking-tight">
                 ideas, made impossible to ignore
               </p>

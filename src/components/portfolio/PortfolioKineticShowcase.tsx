@@ -11,6 +11,7 @@ import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { PortfolioCategory, PortfolioSectorItem, ProjectItem } from '../../types.ts';
 import { soundFX } from '../../utils/soundFX.ts';
 import { magneticCursor } from '../../utils/magneticCursorState.ts';
+import { toCloudinaryThumbnailUrl } from '../../utils/cloudinaryUpload.ts';
 
 interface PortfolioKineticShowcaseProps {
   projects: ProjectItem[];
@@ -20,6 +21,9 @@ interface PortfolioKineticShowcaseProps {
   onExploreWorkClick: () => void;
   onRequestClick: (preselectedType?: string) => void;
   isReady?: boolean;
+  isLoading?: boolean;
+  fetchError?: string | null;
+  onRetry?: () => void;
   sectorMeta?: { id: PortfolioCategory; label: string; subtitle: string }[];
   sectorItems?: PortfolioSectorItem[];
 }
@@ -32,73 +36,6 @@ interface SectorCardConfig {
   fallbackImage: string;
   preferredProjectId: string;
 }
-
-const SECTOR_CONFIGS: SectorCardConfig[] = [
-  {
-    id: 'product',
-    indexLabel: '01',
-    label: 'Product Design',
-    subtitle: 'Hardware & CMF',
-    fallbackImage: '/portfolio_assets/PRJ-01_Aether_Acoustics_Halo_Headphones/PRJ-01_Hero.jpg',
-    preferredProjectId: 'prj-01-aether-halo',
-  },
-  {
-    id: 'character',
-    indexLabel: '02',
-    label: 'Characters',
-    subtitle: 'Anatomy & Busts',
-    fallbackImage: '/character_assets/CH-01_Vanguard_09___Arctic_Recon_Specialist/CH-01_View1_View_1___Front_3_4_Full_Body.jpg',
-    preferredProjectId: 'ch-01-vanguard-recon',
-  },
-  {
-    id: 'industrial',
-    indexLabel: '03',
-    label: 'Industrial CAD',
-    subtitle: 'Robotics & Tooling',
-    fallbackImage: '/portfolio_assets/PRJ-07_Atlas-6_Collaborative_Robot/PRJ-07_Hero.jpg',
-    preferredProjectId: 'prj-07-atlas-robot',
-  },
-  {
-    id: 'game-assets',
-    indexLabel: '04',
-    label: 'Game Assets',
-    subtitle: 'Weapons & Environments',
-    fallbackImage: '/portfolio_assets/PRJ-17_Sunken_Astrolabe_Diorama/PRJ-17_Hero.jpg',
-    preferredProjectId: 'prj-17-sunken-astrolabe',
-  },
-  {
-    id: '3dprint',
-    indexLabel: '05',
-    label: '3D Prototyping',
-    subtitle: 'Additive & SLA',
-    fallbackImage: '/portfolio_assets/PRJ-29_Voronoi_Gyro_Core_Puzzle/PRJ-29_Assembled_Hero.jpg',
-    preferredProjectId: 'prj-29-voronoi-gyro',
-  },
-  {
-    id: 'animation',
-    indexLabel: '06',
-    label: 'Animation & CGI',
-    subtitle: 'Kinetic & Fluid',
-    fallbackImage: '/portfolio_assets/PRJ-28_Nitro_Zero_Beverage_Splash/PRJ-28_Hero.jpg',
-    preferredProjectId: 'prj-28-nitro-zero',
-  },
-  {
-    id: 'architecture',
-    indexLabel: '07',
-    label: 'Architecture',
-    subtitle: 'Spatial & Interiors',
-    fallbackImage: '/portfolio_assets/PRJ-21_Atelier_Nord_Japandi_Penthouse/PRJ-21_Hero.jpg',
-    preferredProjectId: 'prj-21-atelier-nord',
-  },
-  {
-    id: 'experimental',
-    indexLabel: '08',
-    label: 'Custom 3D',
-    subtitle: 'Specialized Systems',
-    fallbackImage: '/portfolio_assets/PRJ-20_Casa_Maris_Brutalist_Villa/PRJ-20_Twilight_Hero.jpg',
-    preferredProjectId: 'prj-20-casa-maris',
-  },
-];
 
 // Crisp 8x8 pixel-art 3D studio micro-glyphs for the opening character-decode sequence
 const PixelGlyph: React.FC<{ variant: number; className?: string }> = ({ variant, className = '' }) => {
@@ -192,6 +129,9 @@ type IntroPhase = 'waiting' | 'glyphs' | 'decode' | 'flanked';
  */
 function inspectImageTransparency(img: HTMLImageElement, src: string): boolean | null {
   const lower = src.toLowerCase();
+  if (lower.includes('/e_background_removal/')) {
+    return true;
+  }
   if (
     lower.startsWith('data:image/jpeg') ||
     lower.startsWith('data:image/jpg') ||
@@ -238,37 +178,41 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
   onExploreWorkClick,
   onRequestClick,
   isReady = true,
+  isLoading = false,
+  fetchError = null,
+  onRetry,
   sectorMeta,
   sectorItems,
 }) => {
   const shouldReduceMotion = useReducedMotion();
 
-  // Enrich live CMS sectors (or fallback defaults) with real assigned project data, custom thumbnails & labels
+  // Build sectors strictly from live Firestore CMS sectors (never fall back to bundled static data)
   const sectors = useMemo(() => {
-    const sourceList: SectorCardConfig[] =
-      sectorItems && sectorItems.length > 0
-        ? sectorItems.map((item, idx) => ({
-            id: item.id as Exclude<PortfolioCategory, 'all'>,
-            indexLabel: String(idx + 1).padStart(2, '0'),
-            label: item.label,
-            subtitle: item.subtitle,
-            fallbackImage: item.thumbnail,
-            preferredProjectId: item.preferredProjectId || '',
-          }))
-        : SECTOR_CONFIGS;
+    if (!sectorItems || sectorItems.length === 0) {
+      return [];
+    }
+
+    const sourceList: SectorCardConfig[] = sectorItems.map((item, idx) => ({
+      id: item.id as Exclude<PortfolioCategory, 'all'>,
+      indexLabel: String(idx + 1).padStart(2, '0'),
+      label: item.label,
+      subtitle: item.subtitle,
+      fallbackImage: item.thumbnail,
+      preferredProjectId: item.preferredProjectId || '',
+    }));
 
     return sourceList.map((cfg) => {
       const metaOverride = sectorMeta?.find((m) => m.id === cfg.id);
-      const cmsItem = sectorItems?.find((s) => s.id === cfg.id);
+      const cmsItem = sectorItems.find((s) => s.id === cfg.id);
       const sectorProjects = projects.filter((p) => p.category === cfg.id);
       const preferred =
         sectorProjects.find((p) => p.id === cfg.preferredProjectId) ||
         sectorProjects.find((p) => p.featured) ||
         sectorProjects[0];
 
-      // Prioritize explicit CMS sector thumbnail whenever configured so thumbnail edits reflect immediately
-      const resolvedImage =
-        cmsItem?.thumbnail || preferred?.heroImage || cfg.fallbackImage;
+      const resolvedImage = toCloudinaryThumbnailUrl(
+        cmsItem?.thumbnail || preferred?.heroImage || cfg.fallbackImage || ''
+      );
 
       return {
         ...cfg,
@@ -335,7 +279,7 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
       return;
     }
 
-    // Fallback for CORS-enabled remote PNG/WebP URLs (e.g., Firebase Storage): probe silently with crossOrigin
+    // Fallback for CORS-enabled remote PNG/WebP URLs (e.g., Cloudinary): probe silently with crossOrigin
     const probe = new Image();
     probe.crossOrigin = 'anonymous';
     probe.onload = () => {
@@ -487,12 +431,19 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
     [clearAllTimers, shouldReduceMotion, sectors.length]
   );
 
-  // Trigger opening sequence immediately on mount (no portfolio preloader wait)
+  // Trigger opening sequence once live Firestore sectors are available (or show static header if empty)
   useEffect(() => {
     if (!isReady) return;
+    if (isLoading || sectors.length === 0) {
+      if (!isLoading) {
+        setPhase('flanked');
+        setDecodedCount(OPENING_TITLE.length);
+      }
+      return;
+    }
     runIntroSequence(40);
     return () => clearAllTimers();
-  }, [isReady, runIntroSequence, clearAllTimers]);
+  }, [isReady, isLoading, sectors.length, runIntroSequence, clearAllTimers]);
 
   const isFanActive = phase === 'flanked' && fanMorph >= 0.94;
 
@@ -524,7 +475,7 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
   const cutoutHeadroom = isMobile ? 24 : isCompactHeight ? 28 : 36;
   const fanStageHeight = cardHeight + (isMobile ? 106 : isCompactHeight ? 116 : 138);
   const angleStep = isMobile ? 19.0 : isTablet ? 14.0 : 11.4; // degrees per card slot
-  const totalRingSpan = angleStep * sectors.length; // full modular cycle (1 complete round of all sectors)
+  const totalRingSpan = angleStep * Math.max(sectors.length, 1); // full modular cycle (1 complete round of all sectors)
   const totalRingSpanRef = useRef<number>(totalRingSpan);
   totalRingSpanRef.current = totalRingSpan;
 
@@ -759,6 +710,7 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
 
   // Inline thumbnail sector resolves to hovered sector, selected sector, or spotlight sector
   const activePreviewSector = useMemo(() => {
+    if (sectors.length === 0) return null;
     if (hoveredSectorId) {
       return sectors.find((s) => s.id === hoveredSectorId) || sectors[0];
     }
@@ -770,7 +722,7 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
 
   // Gently cycle spotlight sector when idle so the inline thumbnail feels alive
   useEffect(() => {
-    if (hoveredSectorId || shouldReduceMotion) return;
+    if (hoveredSectorId || shouldReduceMotion || sectors.length === 0) return;
     const interval = window.setInterval(() => {
       setSpotlightIndex((prev) => (prev + 1) % sectors.length);
     }, 4500);
@@ -934,32 +886,41 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
                   <span className="font-normal text-[#9e9b9b]">From </span>
                   <span className="text-[#fcfcfc]">sketch</span>{' '}
                   {/* Inline Live Thumbnail Mirroring Video 00:02-00:03 */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (activePreviewSector.heroProject) {
-                        soundFX.playSelect();
-                        onSelectProject(activePreviewSector.heroProject);
-                      }
-                    }}
-                    title={`Inspect ${activePreviewSector.projectTitle}`}
-                    className="group/thumb relative inline-flex align-middle mx-1 sm:mx-2 w-12 h-9 sm:w-16 sm:h-11 md:w-[74px] md:h-[50px] rounded-[10px] overflow-hidden border border-white/25 hover:border-[#fe1e34] shadow-[0_8px_24px_rgba(0,0,0,0.65)] transition-all duration-300 hover:scale-105 -translate-y-[0.06em]"
-                  >
-                    <AnimatePresence mode="wait">
-                      <motion.img
-                        key={activePreviewSector.image}
-                        src={activePreviewSector.image}
-                        alt={activePreviewSector.label}
-                        referrerPolicy="no-referrer"
-                        initial={{ opacity: 0, scale: 1.12 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.96 }}
-                        transition={{ duration: 0.35 }}
-                        className="w-full h-full object-cover"
-                      />
-                    </AnimatePresence>
-                    <span className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-white/10 pointer-events-none" />
-                  </button>{' '}
+                  {activePreviewSector && activePreviewSector.image ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activePreviewSector.heroProject) {
+                          soundFX.playSelect();
+                          onSelectProject(activePreviewSector.heroProject);
+                        }
+                      }}
+                      title={`Inspect ${activePreviewSector.projectTitle}`}
+                      className="group/thumb relative inline-flex align-middle mx-1 sm:mx-2 w-12 h-9 sm:w-16 sm:h-11 md:w-[74px] md:h-[50px] rounded-[10px] overflow-hidden border border-white/25 hover:border-[#fe1e34] shadow-[0_8px_24px_rgba(0,0,0,0.65)] transition-all duration-300 hover:scale-105 -translate-y-[0.06em]"
+                    >
+                      <AnimatePresence mode="wait">
+                        <motion.img
+                          key={activePreviewSector.image}
+                          src={activePreviewSector.image}
+                          alt={activePreviewSector.label}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          initial={{ opacity: 0, scale: 1.12 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.96 }}
+                          transition={{ duration: 0.35 }}
+                          className="w-full h-full object-cover"
+                        />
+                      </AnimatePresence>
+                      <span className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-white/10 pointer-events-none" />
+                    </button>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex align-middle mx-1 sm:mx-2 w-12 h-9 sm:w-16 sm:h-11 md:w-[74px] md:h-[50px] rounded-[10px] border border-white/15 bg-white/[0.08] animate-pulse -translate-y-[0.06em]"
+                    />
+                  )}{' '}
                   <span className="font-normal text-[#9e9b9b]">to </span>
                   <span className="text-[#fcfcfc]">production</span>
                   <br />
@@ -1054,7 +1015,47 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
 
           {/* Radial Wheel Anchor */}
           <div className="relative w-full h-full flex items-start justify-center overflow-visible">
-            {sectors.map((sector, idx) => {
+            {isLoading && sectors.length === 0 ? (
+              [-2, -1, 0, 1, 2].map((slot) => {
+                const rawAngle = slot * angleStep;
+                const rad = (rawAngle * Math.PI) / 180;
+                const arcX = Math.sin(rad) * wheelRadius;
+                const arcY = (1 - Math.cos(rad)) * wheelRadius * 0.34 + cutoutHeadroom;
+                const arcRot = rawAngle * 0.72;
+                return (
+                  <div
+                    key={`fan-skeleton-${slot}`}
+                    style={{
+                      width: `${cardWidth}px`,
+                      height: `${cardHeight}px`,
+                      transform: `translate3d(${arcX}px, ${arcY}px, 0) rotate(${arcRot}deg)`,
+                      zIndex: 20 - Math.abs(slot),
+                    }}
+                    className="absolute top-0 rounded-[20px] border border-white/10 bg-[#131217]/80 animate-pulse shadow-[0_24px_60px_-14px_rgba(0,0,0,0.85)]"
+                  />
+                );
+              })
+            ) : !isLoading && fetchError && sectors.length === 0 ? (
+              <div className="mt-8 max-w-md mx-auto rounded-[16px] bg-[#121116]/90 border border-[#fe1e34]/45 p-6 text-center space-y-3">
+                <p className="text-xs font-mono text-red-200">{fetchError}</p>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="px-4 py-2 rounded-[8px] bg-[#fe1e34] hover:bg-[#dc192c] text-white text-xs font-mono font-bold uppercase tracking-wider transition-colors"
+                  >
+                    Retry Live Sync
+                  </button>
+                )}
+              </div>
+            ) : !isLoading && sectors.length === 0 ? (
+              <div className="mt-8 max-w-md mx-auto rounded-[16px] bg-[#121116]/85 border border-white/15 p-6 text-center space-y-2">
+                <p className="text-xs font-mono text-[#b5b2b2]">
+                  No published portfolio sectors found in Firestore yet.
+                </p>
+              </div>
+            ) : (
+              sectors.map((sector, idx) => {
               // Wrap angle symmetrically around [-totalRingSpan/2, +totalRingSpan/2]
               let rawAngle = (idx * angleStep - wheelOffset) % totalRingSpan;
               if (rawAngle > totalRingSpan / 2) rawAngle -= totalRingSpan;
@@ -1160,7 +1161,10 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
                   : Math.round(30 - absAngle * 0.4);
 
               const imgBroken = failedImages[sector.image];
-              const isCutout = !imgBroken && Boolean(transparentImages[sector.image]);
+              const isCutout =
+                !imgBroken &&
+                (sector.image.includes('/e_background_removal/') ||
+                  Boolean(transparentImages[sector.image]));
 
               // Keep transform CSS-transition-free during immediate high-speed intro spin (glyphs & decode)
               // so cards spin smoothly at 60fps from frame 1 with zero static state;
@@ -1240,10 +1244,12 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
                     )}
 
                     {/* Opaque Full-Bleed Sector Photo (stays neatly framed inside card border) */}
-                    {!imgBroken && !isCutout && (
+                    {!imgBroken && !isCutout && sector.image && (
                       <img
                         src={sector.image}
                         alt={sector.label}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         draggable={false}
                         ref={(el) => {
@@ -1255,12 +1261,12 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
                         onError={() =>
                           setFailedImages((prev) => ({ ...prev, [sector.image]: true }))
                         }
-                        className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                        className="w-full h-full object-cover bg-transparent transition-transform duration-700 ease-out group-hover:scale-105"
                       />
                     )}
 
-                    {/* Broken Image Fallback Surface */}
-                    {imgBroken && (
+                    {/* Missing or Broken Image Placeholder Surface */}
+                    {(imgBroken || !sector.image) && (
                       <div className="w-full h-full bg-gradient-to-br from-[#1d1b1e] via-[#121113] to-[#080808]" />
                     )}
 
@@ -1272,16 +1278,18 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
                   </div>
 
                   {/* Floating Cutout Image Layer (breaks freely outside card borders with zero cropping) */}
-                  {!imgBroken && isCutout && (
+                  {!imgBroken && isCutout && sector.image && (
                     <img
                       src={sector.image}
                       alt={sector.label}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       draggable={false}
                       onError={() =>
                         setFailedImages((prev) => ({ ...prev, [sector.image]: true }))
                       }
-                      className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-[14%] w-[132%] h-[98%] max-w-none object-contain object-center z-10 drop-shadow-[0_24px_28px_rgba(0,0,0,0.92)] transition-transform duration-500 ease-out group-hover:scale-[1.08] group-hover:-translate-y-2.5"
+                      className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-[14%] w-[132%] h-[98%] max-w-none object-contain object-center bg-transparent z-10 drop-shadow-[0_24px_28px_rgba(0,0,0,0.92)] transition-transform duration-500 ease-out group-hover:scale-[1.08] group-hover:-translate-y-2.5"
                     />
                   )}
 
@@ -1304,7 +1312,8 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
                   </div>
                 </button>
               );
-            })}
+            })
+            )}
           </div>
         </div>
         </div>
@@ -1318,19 +1327,23 @@ export const PortfolioKineticShowcase: React.FC<PortfolioKineticShowcaseProps> =
         className="relative z-20 w-full py-20 sm:py-28 md:py-32 bg-[#080809]/68 backdrop-blur-md border-y border-white/[0.08] overflow-hidden"
       >
         {/* Left-Edge Gliding Studio Artifact Peek (Echoing the foreground object peeking on the left in 00:06) */}
-        <motion.div
-          style={{ x: leftPeekX, rotate: leftPeekRotate }}
-          aria-hidden="true"
-          className="hidden lg:block absolute -left-8 top-1/2 -translate-y-1/2 w-28 h-28 rounded-[18px] overflow-hidden border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.85)] opacity-85 pointer-events-none"
-        >
-          <img
-            src={sectors[5]?.image || sectors[0].image}
-            alt=""
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent to-black/35" />
-        </motion.div>
+        {(sectors[5]?.image || sectors[0]?.image) && (
+          <motion.div
+            style={{ x: leftPeekX, rotate: leftPeekRotate }}
+            aria-hidden="true"
+            className="hidden lg:block absolute -left-8 top-1/2 -translate-y-1/2 w-28 h-28 rounded-[18px] overflow-hidden border border-white/15 shadow-[0_18px_50px_rgba(0,0,0,0.85)] opacity-85 pointer-events-none"
+          >
+            <img
+              src={sectors[5]?.image || sectors[0]?.image}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-transparent to-black/35" />
+          </motion.div>
+        )}
 
         {/* Scroll-Driven Horizontal Kinetic Headline */}
         <div className="max-w-[1440px] mx-auto px-6 sm:px-10">

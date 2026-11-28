@@ -178,17 +178,18 @@ const CARD_FS = `
   void main() {
     if (uOpacity <= 0.005) discard;
 
-    // Rounded rectangle SDF in exact CSS pixels (radius = 4.8% of card width)
-    vec2 halfSize = vSize * 0.5;
-    float radius = vSize.x * 0.048;
+    // Contain-fit rounded rectangle SDF in exact CSS pixels (prevents cropping wide/landscape artwork)
+    vec2 imgSize = vSize / max(uCover, vec2(0.0001));
+    vec2 halfSize = imgSize * 0.5;
+    float radius = min(imgSize.x, imgSize.y) * 0.048;
     vec2 p = abs(vUv - 0.5) * vSize - (halfSize - radius);
     float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - radius;
     float a = (1.0 - smoothstep(-0.8, 0.8, d)) * uOpacity;
     if (a < 0.01) discard;
 
-    // Cover-fit texture sampling (premultiplied RGBA with mipmaps for crisp transparent cutout edges)
+    // Contain-fit texture sampling (premultiplied RGBA with mipmaps for crisp transparent cutout edges)
     vec2 texUv = (vUv - 0.5) * uCover + 0.5;
-    vec4 texel = texture2D(uMap, texUv);
+    vec4 texel = texture2D(uMap, clamp(texUv, 0.0, 1.0));
     float texA = mix(1.0, smoothstep(0.015, 0.985, texel.a), uReady);
     vec3 straightRgb = texel.a > 0.001 ? (texel.rgb / texel.a) : vec3(0.0);
     vec3 imgCol = mix(vec3(0.05), straightRgb, uReady);
@@ -206,7 +207,7 @@ const CARD_FS = `
       finalA = a * texA;
     } else if (r > rev - 0.12) {
       vec2 cellUv = (cell + 0.5) / gridDim;
-      vec2 pixTexUv = (cellUv - 0.5) * uCover + 0.5;
+      vec2 pixTexUv = clamp((cellUv - 0.5) * uCover + 0.5, 0.001, 0.999);
       vec4 pixTexel = texture2D(uMap, pixTexUv);
       vec3 pixStraight = pixTexel.a > 0.001 ? (pixTexel.rgb / pixTexel.a) : vec3(0.0);
       vec3 pixCol = mix(vec3(0.05), pixStraight, uReady) * 0.8;
@@ -1128,7 +1129,31 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
         const hit = pickCard(e.clientX, e.clientY);
         if (hit && hit.slotIndex >= 0) {
           const slot = slotsRef.current[hit.slotIndex];
-          if (slot) openCardDetailRef.current(slot);
+          if (slot) {
+            // On touch screens, pointerup fires before the browser's synthetic compatibility click.
+            // Absorb that single trailing ghost click so the newly opened modal does not receive an extra click,
+            // while immediately clearing the guard if the user starts a real new tap (pointerdown).
+            if (e.pointerType === 'touch') {
+              let cleanupTimer = 0;
+              const cleanup = () => {
+                window.clearTimeout(cleanupTimer);
+                window.removeEventListener('click', swallowGhostClick, true);
+                window.removeEventListener('pointerdown', onFreshPointerDown, true);
+              };
+              const swallowGhostClick = (clickEvent: MouseEvent) => {
+                clickEvent.stopPropagation();
+                clickEvent.preventDefault();
+                cleanup();
+              };
+              const onFreshPointerDown = () => {
+                cleanup();
+              };
+              window.addEventListener('click', swallowGhostClick, true);
+              window.addEventListener('pointerdown', onFreshPointerDown, true);
+              cleanupTimer = window.setTimeout(cleanup, 450);
+            }
+            openCardDetailRef.current(slot);
+          }
         }
       }
     };
@@ -1559,7 +1584,7 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
             c.mat.uniforms.uHover.value = c.hoverAmount;
             c.mat.uniforms.uS.value = hoverScale;
 
-            // Cover-fit aspect for current card screen size
+            // Contain-fit aspect for current card screen size so wide/landscape images zoom out cleanly instead of cropping
             const cardW = Math.max(br.x - tl.x, 1);
             const cardH = Math.max(br.y - tl.y, 1);
             const cardAspect = cardW / cardH;
@@ -1568,10 +1593,10 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
               c.mat.uniforms.uMap.value = cachedTex.tex;
               c.mat.uniforms.uReady.value = 1;
             }
-            const texAspect = cachedTex?.aspect || 1;
+            const texAspect = cachedTex?.tex ? cachedTex.aspect : cardAspect;
             c.mat.uniforms.uCover.value.set(
-              texAspect > cardAspect ? cardAspect / texAspect : 1,
-              texAspect > cardAspect ? 1 : texAspect / cardAspect
+              texAspect > cardAspect ? 1 : cardAspect / texAspect,
+              texAspect > cardAspect ? texAspect / cardAspect : 1
             );
 
             // 5x7 block-reveal timing: intro stagger + re-reveal every time card enters viewport band
@@ -1750,7 +1775,7 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
                   ref={(el) => {
                     fallbackCardRefs.current[i] = el;
                   }}
-                  className="absolute left-0 top-0 rounded-[10px] overflow-hidden bg-[#121118] border border-white/12 shadow-[0_18px_46px_rgba(0,0,0,0.65)] will-change-transform"
+                  className="absolute left-0 top-0 rounded-[10px] overflow-hidden bg-transparent border border-white/12 shadow-[0_18px_46px_rgba(0,0,0,0.65)] will-change-transform"
                   style={{ opacity: 0 }}
                 >
                   <img
@@ -1760,7 +1785,7 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
                     src={slot?.image || ''}
                     alt={slot?.title || ''}
                     loading="lazy"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full bg-transparent object-contain"
                   />
                 </div>
               );
@@ -2126,12 +2151,16 @@ export const VektorSectorGallery: React.FC<VektorSectorGalleryProps> = ({
             <div className="w-full max-w-6xl grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-14 items-center">
               {/* Left: High-Res Project Image with 5x7 Dark Block Glitch Reveal */}
               <div className="flex justify-center md:justify-end">
-                <div className="relative h-[44vh] md:h-[70vh] aspect-[0.68] rounded-[0.6vw] overflow-hidden bg-[#0b0b0f] border border-white/10">
+                <div className="relative h-[44vh] md:h-[70vh] aspect-[0.68] rounded-[0.6vw] overflow-hidden bg-transparent border border-white/10">
                   <img
-                    src={activeOverlaySlot.image}
+                    src={activeOverlaySlot.project.heroImage || activeOverlaySlot.image}
                     alt={activeOverlaySlot.title}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full bg-transparent ${
+                      activeOverlaySlot.project.removeHeroBackground
+                        ? 'object-contain p-3'
+                        : 'object-cover'
+                    }`}
                   />
                   {/* 5x7 Dark Block Vanish Overlay */}
                   <div

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { ProjectItem } from '../../types.ts';
 import { soundFX } from '../../utils/soundFX.ts';
+import { toCloudinaryThumbnailUrl } from '../../utils/cloudinaryUpload.ts';
 import { Eye, ArrowUpRight, Cpu, Layers, Disc3 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -122,12 +123,16 @@ export const SpatialProjectCard: React.FC<SpatialProjectCardProps> = ({
       />
 
       {/* Artwork Container with Zoom & Layered Depth */}
-      <div className={`relative w-full overflow-hidden bg-[#0a0a0a] ${isLarge ? 'aspect-[16/9]' : 'aspect-[4/3]'}`}>
+      <div className={`relative w-full overflow-hidden bg-transparent ${isLarge ? 'aspect-[16/9]' : 'aspect-[4/3]'}`}>
         <img
-          src={currentDisplayImage}
+          src={toCloudinaryThumbnailUrl(currentDisplayImage)}
           alt={project.title}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-108"
+          className={`w-full h-full bg-transparent transition-transform duration-700 ease-out group-hover:scale-108 ${
+            currentDisplayImage.includes('/e_background_removal/')
+              ? 'object-contain p-3'
+              : 'object-cover'
+          }`}
         />
 
         {/* Ambient Vignette & Scrim Gradient */}

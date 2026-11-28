@@ -3,6 +3,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { PageType, PortfolioCategory, ProjectItem, SectorIconKey } from '../../types.ts';
 import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
+import { toCloudinaryThumbnailUrl } from '../../utils/cloudinaryUpload.ts';
 import { filterProjectsByCategory } from '../../utils/calculator.ts';
 import { PortfolioKineticShowcase } from '../portfolio/PortfolioKineticShowcase.tsx';
 import { SectorRibbonGallery } from '../portfolio/SectorRibbonGallery.tsx';
@@ -72,7 +73,13 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   const conduit2Ref = useRef<HTMLDivElement>(null);
   const commissionCardRef = useRef<HTMLDivElement>(null);
 
-  const { publishedSectors, publishedProjects } = usePortfolioCms();
+  const {
+    publishedSectors,
+    publishedProjects,
+    isLoadingPortfolio,
+    fetchError,
+    retrySync,
+  } = usePortfolioCms();
 
   const renderSectorIcon = (iconKey: SectorIconKey): React.ReactNode => {
     switch (iconKey) {
@@ -369,6 +376,9 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
           onExploreWorkClick={scrollToRibbonGallery}
           onRequestClick={(type) => onRequestClick(type)}
           isReady={isPageReady}
+          isLoading={isLoadingPortfolio}
+          fetchError={fetchError}
+          onRetry={retrySync}
           sectorMeta={categoryTiles}
           sectorItems={publishedSectors}
         />
@@ -391,24 +401,59 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         {/* DYNAMIC SECTOR RIBBON WORKS GALLERY */}
         {(viewMode === 'ribbon' || viewMode === 'both') && (
           <div ref={showroomStackRef} className="pt-2 overflow-visible scroll-mt-24">
-            <SectorRibbonGallery
-              sectorId={selectedCategory}
-              sectorName={activeCategoryMeta.label}
-              sectorSubtitle={activeCategoryMeta.subtitle}
-              projects={filteredProjects}
-              categories={categoryTiles}
-              triggerKey={ribbonTriggerKey}
-              onSelectCategory={handleCategorySelect}
-              onSelectProject={onSelectProject}
-              onRequestClick={() =>
-                onRequestClick(selectedCategory !== 'all' ? activeCategoryMeta.label : undefined)
-              }
-              onResetFilters={() => {
-                setSelectedCategory('all');
-                setSearchQuery('');
-                setRibbonTriggerKey((k) => k + 1);
-              }}
-            />
+            {isLoadingPortfolio && publishedProjects.length === 0 ? (
+              <div className="rounded-[22px] bg-[#100f12] border border-white/10 p-6 sm:p-10 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="h-3 w-40 rounded bg-white/10 animate-pulse" />
+                    <div className="h-8 w-72 rounded bg-white/15 animate-pulse" />
+                  </div>
+                  <div className="h-9 w-36 rounded-full bg-white/10 animate-pulse" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={`ribbon-skeleton-${idx}`}
+                      className="rounded-[14px] overflow-hidden bg-[#141318] border border-white/10 p-3 space-y-3"
+                    >
+                      <div className="aspect-[4/3] w-full rounded-[10px] bg-white/[0.06] animate-pulse" />
+                      <div className="h-4 w-3/4 rounded bg-white/10 animate-pulse" />
+                      <div className="h-3 w-1/2 rounded bg-white/[0.06] animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : !isLoadingPortfolio && fetchError && publishedProjects.length === 0 ? (
+              <div className="rounded-[22px] bg-[#121116] border border-[#fe1e34]/45 p-10 text-center space-y-4">
+                <p className="text-sm font-mono text-red-200">{fetchError}</p>
+                <button
+                  type="button"
+                  onClick={retrySync}
+                  className="px-5 py-2.5 rounded-[8px] bg-[#fe1e34] hover:bg-[#dc192c] text-white text-xs font-mono font-bold uppercase tracking-wider transition-colors"
+                >
+                  Retry Live Sync
+                </button>
+              </div>
+            ) : (
+              <SectorRibbonGallery
+                sectorId={selectedCategory}
+                sectorName={activeCategoryMeta.label}
+                sectorSubtitle={activeCategoryMeta.subtitle}
+                projects={filteredProjects}
+                categories={categoryTiles}
+                triggerKey={ribbonTriggerKey}
+                onSelectCategory={handleCategorySelect}
+                onSelectProject={onSelectProject}
+                onRequestClick={() =>
+                  onRequestClick(selectedCategory !== 'all' ? activeCategoryMeta.label : undefined)
+                }
+                onResetFilters={() => {
+                  setSelectedCategory('all');
+                  setSearchQuery('');
+                  setRibbonTriggerKey((k) => k + 1);
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -421,7 +466,9 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                 <span className="font-bold">Studio Archive Catalog</span>
                 <span className="text-[#525252]">/</span>
                 <span className="text-[#888]">
-                  {filteredProjects.length} Verified Deliverables
+                  {isLoadingPortfolio && publishedProjects.length === 0
+                    ? 'Loading Archive...'
+                    : `${filteredProjects.length} Verified Deliverables`}
                 </span>
               </div>
 
@@ -436,21 +483,49 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               )}
             </div>
 
-            {filteredProjects.length === 0 ? (
-              <div className="py-20 text-center space-y-4 rounded-[12px] bg-[#100f10] border border-[#222]">
-                <p className="text-sm font-mono text-[#b5b2b2]">
-                  No studio projects match &ldquo;{searchQuery}&rdquo; in this sector.
-                </p>
+            {isLoadingPortfolio && publishedProjects.length === 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={`grid-skeleton-${idx}`}
+                    className="rounded-[12px] overflow-hidden bg-[#100f10] border border-[#222122] p-4 space-y-3"
+                  >
+                    <div className="aspect-[4/3] w-full rounded-[8px] bg-white/[0.06] animate-pulse" />
+                    <div className="h-4 w-2/3 rounded bg-white/10 animate-pulse" />
+                    <div className="h-3 w-full rounded bg-white/[0.06] animate-pulse" />
+                  </div>
+                ))}
+              </div>
+            ) : !isLoadingPortfolio && fetchError && publishedProjects.length === 0 ? (
+              <div className="py-16 px-6 text-center space-y-4 rounded-[12px] bg-[#121116] border border-[#fe1e34]/45">
+                <p className="text-sm font-mono text-red-200">{fetchError}</p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedCategory('all');
-                    setSearchQuery('');
-                  }}
+                  onClick={retrySync}
                   className="px-4 py-2 rounded-[6px] bg-[#fe1e34] text-white text-xs font-mono uppercase font-semibold"
                 >
-                  Reset All Filters
+                  Retry Live Sync
                 </button>
+              </div>
+            ) : filteredProjects.length === 0 ? (
+              <div className="py-20 text-center space-y-4 rounded-[12px] bg-[#100f10] border border-[#222]">
+                <p className="text-sm font-mono text-[#b5b2b2]">
+                  {searchQuery
+                    ? `No studio projects match “${searchQuery}” in this sector.`
+                    : 'No published projects found in this sector yet.'}
+                </p>
+                {(selectedCategory !== 'all' || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('all');
+                      setSearchQuery('');
+                    }}
+                    className="px-4 py-2 rounded-[6px] bg-[#fe1e34] text-white text-xs font-mono uppercase font-semibold"
+                  >
+                    Reset All Filters
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -468,12 +543,19 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                     className="group relative rounded-[12px] overflow-hidden bg-[#100f10] border border-[#222122] hover:border-[#fe1e34] transition-all duration-300 shadow-[0_10px_30px_rgba(0,0,0,0.6)] cursor-pointer flex flex-col justify-between"
                   >
                     {/* Media Container */}
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#0a0a0a]">
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-transparent">
                       <img
-                        src={project.heroImage}
+                        src={toCloudinaryThumbnailUrl(
+                          project.heroImage,
+                          Boolean(project.removeHeroBackground)
+                        )}
                         alt={project.title}
                         loading="lazy"
-                        className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full bg-transparent transition-transform duration-700 ease-out group-hover:scale-105 ${
+                          project.removeHeroBackground ? 'object-contain p-3' : 'object-cover'
+                        }`}
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#100f10] via-transparent to-transparent opacity-80" />
 

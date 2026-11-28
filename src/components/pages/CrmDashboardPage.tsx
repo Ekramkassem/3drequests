@@ -42,7 +42,10 @@ import { usePortfolioCms } from '../../context/PortfolioCmsContext.tsx';
 import {
   CMS_LIMITS,
   SECTOR_ICON_OPTIONS,
+  alignGalleryRemoveBackground,
+  applyProjectBgRemovalToSectors,
   estimateFirestoreDocBytes,
+  reorderBooleanFlags,
   reorderGalleryImages,
   slugifyCmsId,
 } from '../../utils/portfolioCmsMath.ts';
@@ -50,7 +53,13 @@ import {
   DEFAULT_REQUEST_RECIPIENT_EMAIL,
   formatClientRequestEmail,
 } from '../../utils/gmailService.ts';
-import { compressImageFileToDataUrl } from '../../utils/imageCompressor.ts';
+import {
+  isCloudinaryUrl,
+  optimizeCloudinaryUrl,
+  stripCloudinaryAutoTransforms,
+  uploadDataUrlOrUrlToCloudinary,
+  uploadImageFileToCloudinary,
+} from '../../utils/cloudinaryUpload.ts';
 import { soundFX } from '../../utils/soundFX.ts';
 import { ImageEditorModal } from '../crm/ImageEditorModal.tsx';
 import { GoogleSignInButton } from '../GoogleSignInButton.tsx';
@@ -76,7 +85,7 @@ function createBlankSector(nextSortOrder: number): PortfolioSectorItem {
     label: '',
     subtitle: '',
     description: '',
-    thumbnail: '/portfolio_assets/PRJ-01_Aether_Acoustics_Halo_Headphones/PRJ-01_Hero.jpg',
+    thumbnail: '',
     iconKey: 'layers',
     sortOrder: nextSortOrder,
     isPublished: true,
@@ -94,10 +103,10 @@ function createBlankProject(defaultSector: PortfolioSectorItem | undefined): Pro
     categoryLabel: defaultSector?.label || 'Product Design',
     client: 'Internal Studio Commission',
     year: String(new Date().getFullYear()),
-    heroImage: defaultSector?.thumbnail || '/portfolio_assets/PRJ-01_Aether_Acoustics_Halo_Headphones/PRJ-01_Hero.jpg',
-    galleryImages: [
-      defaultSector?.thumbnail || '/portfolio_assets/PRJ-01_Aether_Acoustics_Halo_Headphones/PRJ-01_Hero.jpg',
-    ],
+    heroImage: defaultSector?.thumbnail || '',
+    removeHeroBackground: false,
+    galleryImages: defaultSector?.thumbnail ? [defaultSector.thumbnail] : [],
+    galleryRemoveBackground: defaultSector?.thumbnail ? [false] : [],
     summary: '',
     creativeRationale: '',
     deliverables: ['Master 3D Asset', '4K Studio Renders'],
@@ -205,6 +214,8 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     cloudProjectCount,
     remoteSectorIds,
     remoteProjectIds,
+    isLoadingPortfolio,
+    fetchError,
     authUser,
     authLoading,
     isAdmin,
@@ -215,13 +226,17 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     gmailAccessToken,
     connectedGmailEmail,
     backgroundRelayActive,
+    permanentRelayActive,
     isConnectingGmail,
     gmailError,
     defaultRecipientEmail,
+    retrySync,
     signInWithGoogle,
     signOutAdmin,
     connectGmailAccount,
     disconnectGmail,
+    testPermanentRelay,
+    updateRelayRecipientEmail,
     sendClientRequestEmail,
     sendAllPendingClientRequests,
     updateClientRequestStatus,
@@ -233,6 +248,8 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     deleteProject,
     revertProjectToDefault,
     seedDefaultSectorsToCloud,
+    seedStarterCatalogToCloud,
+    migrateAssetsToCloudinary,
     clearErrors,
   } = usePortfolioCms();
 
@@ -261,6 +278,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
   // Gallery URL input + image upload feedback
   const [newFrameUrl, setNewFrameUrl] = useState<string>('');
   const [uploadingImage, setUploadingImage] = useState<boolean>(false);
+  const [migrationStatus, setMigrationStatus] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [imageEditTarget, setImageEditTarget] = useState<ImageEditTarget | null>(null);
@@ -273,7 +291,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     setToast({ type, text });
     window.setTimeout(() => {
       setToast((prev) => (prev?.text === text ? null : prev));
-    }, 4200);
+    }, 4800);
   };
 
   const openImageEditor = (target: ImageEditTarget) => {
@@ -282,35 +300,75 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     setImageEditTarget(target);
   };
 
-  const handleApplyEditedImage = (editedDataUrl: string) => {
+  const handleApplyEditedImage = async (editedDataUrl: string) => {
     if (!imageEditTarget) return;
-    if (imageEditTarget.kind === 'sector-thumb' && sectorDraft) {
-      setSectorDraft({ ...sectorDraft, thumbnail: editedDataUrl });
-      showToast('success', 'Sector thumbnail updated. Click Save & Publish to push live.');
-    } else if (imageEditTarget.kind === 'project-hero' && projectDraft) {
-      const oldHero = imageEditTarget.src;
-      const nextGallery = projectDraft.galleryImages.map((img) =>
-        img === oldHero ? editedDataUrl : img
-      );
-      setProjectDraft({
-        ...projectDraft,
-        heroImage: editedDataUrl,
-        galleryImages: nextGallery,
-      });
-      showToast('success', 'Hero cover updated. Click Save & Publish to push live.');
-    } else if (imageEditTarget.kind === 'project-gallery' && projectDraft) {
-      const oldUrl = projectDraft.galleryImages[imageEditTarget.index];
-      const nextGallery = projectDraft.galleryImages.map((img, i) =>
-        i === imageEditTarget.index ? editedDataUrl : img
-      );
-      setProjectDraft({
-        ...projectDraft,
-        galleryImages: nextGallery,
-        heroImage: projectDraft.heroImage === oldUrl ? editedDataUrl : projectDraft.heroImage,
-      });
-      showToast('success', 'Gallery frame updated. Click Save & Publish to push live.');
-    }
+    const currentTarget = imageEditTarget;
     setImageEditTarget(null);
+
+    if (!isAdmin) {
+      const signedIn = await signInWithGoogle();
+      if (!signedIn) {
+        showToast('error', 'Sign in with your Studio Admin account to upload edited assets to Cloudinary.');
+        return;
+      }
+    }
+
+    setUploadingImage(true);
+    try {
+      if (currentTarget.kind === 'sector-thumb' && sectorDraft) {
+        const sectorKey = slugifyCmsId(sectorDraft.id || sectorDraft.label || 'sector', CMS_LIMITS.SECTOR_ID_MAX) || 'sector';
+        const cloudinaryUrl = await uploadDataUrlOrUrlToCloudinary(
+          editedDataUrl,
+          `3drequests/sectors/${sectorKey}`,
+          `${sectorKey}-edited`
+        );
+        setSectorDraft({ ...sectorDraft, thumbnail: cloudinaryUrl });
+        showToast('success', 'Edited thumbnail uploaded to Cloudinary. Click Save & Publish to push live.');
+      } else if (currentTarget.kind === 'project-hero' && projectDraft) {
+        const projectKey = slugifyCmsId(projectDraft.id || projectDraft.title || 'project', CMS_LIMITS.PROJECT_ID_MAX) || 'project';
+        const cloudinaryUrl = await uploadDataUrlOrUrlToCloudinary(
+          editedDataUrl,
+          `3drequests/projects/${projectKey}`,
+          'hero-edited'
+        );
+        const oldHeroBase = stripCloudinaryAutoTransforms(currentTarget.src);
+        const nextGallery = projectDraft.galleryImages.map((img) =>
+          stripCloudinaryAutoTransforms(img) === oldHeroBase ? cloudinaryUrl : img
+        );
+        setProjectDraft({
+          ...projectDraft,
+          heroImage: cloudinaryUrl,
+          galleryImages: nextGallery,
+        });
+        showToast('success', 'Edited hero cover uploaded to Cloudinary. Click Save & Publish to push live.');
+      } else if (currentTarget.kind === 'project-gallery' && projectDraft) {
+        const projectKey = slugifyCmsId(projectDraft.id || projectDraft.title || 'project', CMS_LIMITS.PROJECT_ID_MAX) || 'project';
+        const cloudinaryUrl = await uploadDataUrlOrUrlToCloudinary(
+          editedDataUrl,
+          `3drequests/projects/${projectKey}`,
+          `frame-${currentTarget.index + 1}-edited`
+        );
+        const oldUrlBase = stripCloudinaryAutoTransforms(
+          projectDraft.galleryImages[currentTarget.index] || ''
+        );
+        const nextGallery = projectDraft.galleryImages.map((img, i) =>
+          i === currentTarget.index ? cloudinaryUrl : img
+        );
+        setProjectDraft({
+          ...projectDraft,
+          galleryImages: nextGallery,
+          heroImage:
+            stripCloudinaryAutoTransforms(projectDraft.heroImage) === oldUrlBase
+              ? cloudinaryUrl
+              : projectDraft.heroImage,
+        });
+        showToast('success', 'Edited frame uploaded to Cloudinary. Click Save & Publish to push live.');
+      }
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Could not upload edited image to Cloudinary.');
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   // Initialize default selection once data is ready
@@ -323,8 +381,21 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
 
   useEffect(() => {
     if (!isCreatingProject && !selectedProjectId && allProjects.length > 0) {
-      setSelectedProjectId(allProjects[0].id);
-      setProjectDraft({ ...allProjects[0] });
+      const first = allProjects[0];
+      setSelectedProjectId(first.id);
+      setProjectDraft({
+        ...first,
+        removeHeroBackground: Boolean(first.removeHeroBackground),
+        galleryImages: [...first.galleryImages],
+        galleryRemoveBackground: alignGalleryRemoveBackground(
+          first.galleryRemoveBackground,
+          first.galleryImages.length
+        ),
+        deliverables: [...first.deliverables],
+        materials: [...first.materials],
+        software: [...first.software],
+        technicalSpecs: { ...first.technicalSpecs },
+      });
     }
   }, [allProjects, selectedProjectId, isCreatingProject]);
 
@@ -448,7 +519,12 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     setSelectedProjectId(project.id);
     setProjectDraft({
       ...project,
+      removeHeroBackground: Boolean(project.removeHeroBackground),
       galleryImages: [...project.galleryImages],
+      galleryRemoveBackground: alignGalleryRemoveBackground(
+        project.galleryRemoveBackground,
+        project.galleryImages.length
+      ),
       deliverables: [...project.deliverables],
       materials: [...project.materials],
       software: [...project.software],
@@ -468,18 +544,29 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     setProjectDraft(createBlankProject(defaultSector));
   };
 
-  // Upload handlers
+  // Upload handlers (unsigned uploads directly to Cloudinary with automatic /f_auto,q_auto/ optimization)
   const handleSectorThumbUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !sectorDraft) return;
+    if (!isAdmin) {
+      const signedIn = await signInWithGoogle();
+      if (!signedIn) return;
+    }
     setUploadingImage(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 1080, 170_000);
-      setSectorDraft({ ...sectorDraft, thumbnail: dataUrl });
-      showToast('success', 'Thumbnail compressed and loaded. Click Save & Publish to push live.');
+      const sectorKey =
+        slugifyCmsId(sectorDraft.id || sectorDraft.label || 'sector', CMS_LIMITS.SECTOR_ID_MAX) ||
+        'sector';
+      const downloadUrl = await uploadImageFileToCloudinary(
+        file,
+        `3drequests/sectors/${sectorKey}`,
+        `${sectorKey}-thumb`
+      );
+      setSectorDraft({ ...sectorDraft, thumbnail: downloadUrl });
+      showToast('success', 'Thumbnail uploaded to Cloudinary. Click Save & Publish to push live.');
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Image upload failed.');
+      showToast('error', err instanceof Error ? err.message : 'Cloudinary upload failed.');
     } finally {
       setUploadingImage(false);
     }
@@ -489,20 +576,42 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !projectDraft) return;
+    if (!isAdmin) {
+      const signedIn = await signInWithGoogle();
+      if (!signedIn) return;
+    }
     setUploadingImage(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 1280, 170_000);
-      const nextGallery = projectDraft.galleryImages.includes(dataUrl)
+      const projectKey =
+        slugifyCmsId(projectDraft.id || projectDraft.title || 'project', CMS_LIMITS.PROJECT_ID_MAX) ||
+        'project';
+      const downloadUrl = await uploadImageFileToCloudinary(
+        file,
+        `3drequests/projects/${projectKey}`,
+        'hero'
+      );
+      const currentFlags = alignGalleryRemoveBackground(
+        projectDraft.galleryRemoveBackground,
+        projectDraft.galleryImages.length
+      );
+      const alreadyInGallery = projectDraft.galleryImages.some(
+        (img) => stripCloudinaryAutoTransforms(img) === stripCloudinaryAutoTransforms(downloadUrl)
+      );
+      const nextGallery = alreadyInGallery
         ? projectDraft.galleryImages
-        : [dataUrl, ...projectDraft.galleryImages];
+        : [downloadUrl, ...projectDraft.galleryImages];
+      const nextFlags = alreadyInGallery
+        ? currentFlags
+        : [Boolean(projectDraft.removeHeroBackground), ...currentFlags];
       setProjectDraft({
         ...projectDraft,
-        heroImage: dataUrl,
+        heroImage: downloadUrl,
         galleryImages: nextGallery.slice(0, CMS_LIMITS.MAX_ARRAY_ITEMS),
+        galleryRemoveBackground: nextFlags.slice(0, CMS_LIMITS.MAX_ARRAY_ITEMS),
       });
-      showToast('success', 'Hero image compressed & attached.');
+      showToast('success', 'Hero image uploaded to Cloudinary.');
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Hero image upload failed.');
+      showToast('error', err instanceof Error ? err.message : 'Hero upload to Cloudinary failed.');
     } finally {
       setUploadingImage(false);
     }
@@ -512,23 +621,43 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0 || !projectDraft) return;
+    if (!isAdmin) {
+      const signedIn = await signInWithGoogle();
+      if (!signedIn) return;
+    }
     setUploadingImage(true);
     try {
+      const projectKey =
+        slugifyCmsId(projectDraft.id || projectDraft.title || 'project', CMS_LIMITS.PROJECT_ID_MAX) ||
+        'project';
       const added: string[] = [];
-      for (const file of files) {
+      for (let i = 0; i < files.length; i += 1) {
         if (projectDraft.galleryImages.length + added.length >= CMS_LIMITS.MAX_ARRAY_ITEMS) break;
-        const dataUrl = await compressImageFileToDataUrl(file, 1280, 145_000);
-        added.push(dataUrl);
+        const downloadUrl = await uploadImageFileToCloudinary(
+          files[i],
+          `3drequests/projects/${projectKey}`,
+          `frame-${projectDraft.galleryImages.length + added.length + 1}`
+        );
+        added.push(downloadUrl);
       }
+      const currentFlags = alignGalleryRemoveBackground(
+        projectDraft.galleryRemoveBackground,
+        projectDraft.galleryImages.length
+      );
       const nextGallery = [...projectDraft.galleryImages, ...added];
+      const nextFlags = [...currentFlags, ...added.map(() => false)];
       setProjectDraft({
         ...projectDraft,
         heroImage: projectDraft.heroImage || nextGallery[0] || '',
         galleryImages: nextGallery,
+        galleryRemoveBackground: nextFlags,
       });
-      showToast('success', `Attached ${added.length} compressed frame${added.length === 1 ? '' : 's'}.`);
+      showToast(
+        'success',
+        `Uploaded ${added.length} frame${added.length === 1 ? '' : 's'} to Cloudinary.`
+      );
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Gallery upload failed.');
+      showToast('error', err instanceof Error ? err.message : 'Gallery upload to Cloudinary failed.');
     } finally {
       setUploadingImage(false);
     }
@@ -536,19 +665,58 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
 
   const handleAddGalleryUrl = () => {
     if (!projectDraft) return;
-    const trimmed = newFrameUrl.trim();
+    const trimmed = optimizeCloudinaryUrl(newFrameUrl.trim());
     if (!trimmed) return;
     if (projectDraft.galleryImages.length >= CMS_LIMITS.MAX_ARRAY_ITEMS) {
       showToast('error', `Maximum ${CMS_LIMITS.MAX_ARRAY_ITEMS} gallery frames per project.`);
       return;
     }
+    const currentFlags = alignGalleryRemoveBackground(
+      projectDraft.galleryRemoveBackground,
+      projectDraft.galleryImages.length
+    );
     const nextGallery = [...projectDraft.galleryImages, trimmed];
     setProjectDraft({
       ...projectDraft,
       heroImage: projectDraft.heroImage || trimmed,
       galleryImages: nextGallery,
+      galleryRemoveBackground: [...currentFlags, false],
     });
     setNewFrameUrl('');
+  };
+
+  const toggleHeroRemoveBackground = (checked: boolean) => {
+    if (!projectDraft) return;
+    const heroBase = stripCloudinaryAutoTransforms(projectDraft.heroImage || '');
+    const currentFlags = alignGalleryRemoveBackground(
+      projectDraft.galleryRemoveBackground,
+      projectDraft.galleryImages.length
+    );
+    const nextFlags = projectDraft.galleryImages.map((img, idx) =>
+      heroBase && stripCloudinaryAutoTransforms(img) === heroBase ? checked : currentFlags[idx]
+    );
+    setProjectDraft({
+      ...projectDraft,
+      removeHeroBackground: checked,
+      galleryRemoveBackground: nextFlags,
+    });
+  };
+
+  const toggleGalleryRemoveBackground = (frameIndex: number, checked: boolean) => {
+    if (!projectDraft) return;
+    const currentFlags = alignGalleryRemoveBackground(
+      projectDraft.galleryRemoveBackground,
+      projectDraft.galleryImages.length
+    );
+    const nextFlags = currentFlags.map((flag, i) => (i === frameIndex ? checked : flag));
+    const frameBase = stripCloudinaryAutoTransforms(projectDraft.galleryImages[frameIndex] || '');
+    const heroBase = stripCloudinaryAutoTransforms(projectDraft.heroImage || '');
+    const matchesHero = Boolean(frameBase && heroBase && frameBase === heroBase);
+    setProjectDraft({
+      ...projectDraft,
+      removeHeroBackground: matchesHero ? checked : Boolean(projectDraft.removeHeroBackground),
+      galleryRemoveBackground: nextFlags,
+    });
   };
 
   // Save & Delete handlers
@@ -673,6 +841,43 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     }
   };
 
+  const handleSeedStarterArchive = async () => {
+    setMigrationStatus('Checking existing Firestore docs & importing only missing starter projects...');
+    const res = await seedStarterCatalogToCloud((msg) => setMigrationStatus(msg));
+    setMigrationStatus(null);
+    if (res.ok) {
+      soundFX.playPowerup(true);
+      showToast(
+        'success',
+        `Imported ${res.sectorsAdded} missing sectors & ${res.projectsAdded} missing projects (preserved ${res.sectorsSkipped} existing sectors & ${res.projectsSkipped} existing projects untouched).`
+      );
+    } else {
+      showToast(
+        'error',
+        res.error
+          ? `${res.error} (Imported ${res.projectsAdded} before pause — click again to resume safely.)`
+          : 'Starter catalog import failed.'
+      );
+    }
+  };
+
+  const handleMigrateAssetsToCloudinary = async () => {
+    setMigrationStatus('Scanning Firestore documents for local/base64/non-Cloudinary images...');
+    const res = await migrateAssetsToCloudinary((msg) => setMigrationStatus(msg));
+    setMigrationStatus(null);
+    if (res.ok) {
+      soundFX.playPowerup(true);
+      showToast(
+        'success',
+        res.uploadedImages > 0
+          ? `Migrated ${res.uploadedImages} image${res.uploadedImages === 1 ? '' : 's'} to Cloudinary across ${res.updatedSectors} sectors & ${res.updatedProjects} projects.`
+          : 'All Firestore sector and project images are already hosted on Cloudinary.'
+      );
+    } else {
+      showToast('error', res.error || 'Cloudinary asset migration failed.');
+    }
+  };
+
   const unsentRequests = useMemo(
     () => clientRequests.filter((r) => r.emailStatus !== 'sent'),
     [clientRequests]
@@ -700,9 +905,9 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
   };
 
   const handleOpenGmailConfirm = async (req: ClientRequestRecord) => {
-    const targetAddr = recipientEmailOverride.trim() || DEFAULT_REQUEST_RECIPIENT_EMAIL;
+    const targetAddr = recipientEmailOverride.trim() || defaultRecipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL;
     const preparedReq: ClientRequestRecord = { ...req, emailedTo: targetAddr };
-    if (!gmailAccessToken) {
+    if (!permanentRelayActive && !gmailAccessToken) {
       const authRes = await connectGmailAccount();
       if (!authRes.ok) {
         showToast('error', authRes.error || 'Connect Gmail to send formatted request emails.');
@@ -715,12 +920,30 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
 
   const handleOpenBatchGmailConfirm = async () => {
     if (unsentRequests.length === 0) return;
-    if (!gmailAccessToken) {
+    if (!permanentRelayActive && !gmailAccessToken) {
       await handleConnectGmailFromCrm();
       return;
     }
     setGmailConfirmTarget(null);
     setBatchConfirmRequests(unsentRequests);
+  };
+
+  const handleSaveTargetEmail = async () => {
+    const res = await updateRelayRecipientEmail(recipientEmailOverride);
+    if (res.ok) {
+      showToast('success', `Target inbox saved: ${res.recipientEmail}`);
+    } else {
+      showToast('error', res.error || 'Could not save target email.');
+    }
+  };
+
+  const handleTestPermanentRelay = async () => {
+    const res = await testPermanentRelay(recipientEmailOverride);
+    if (res.ok) {
+      showToast('success', `Test email sent via Permanent Gmail SMTP to ${res.emailedTo}`);
+    } else {
+      showToast('error', res.error || 'Permanent Gmail SMTP test failed.');
+    }
   };
 
   const handleConfirmSendGmail = async (recipientEmail: string) => {
@@ -784,14 +1007,20 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
               <span>3D REQUESTS // PORTFOLIO CMS</span>
               <span aria-hidden="true" className="text-[#4a4848]">/</span>
               <span className="text-[#9e9b9b]">
-                {isConnected ? 'FIREBASE LIVE' : 'OFFLINE FALLBACK'}
+                {fetchError
+                  ? 'FIRESTORE SYNC ERROR'
+                  : isLoadingPortfolio
+                    ? 'SYNCING FIRESTORE...'
+                    : isConnected
+                      ? 'FIREBASE LIVE'
+                      : 'CONNECTING...'}
               </span>
             </div>
             <h1 className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-[#fcfcfc]">
               Studio Asset &amp; Collection Manager<span className="text-[#fe1e34]">.</span>
             </h1>
             <p className="text-xs text-[#9e9b9b] max-w-2xl">
-              Edit sectors, thumbnails, project galleries, and technical specs directly in Firebase Firestore — changes publish to the live portfolio immediately without code edits.
+              Firestore is the sole source of truth for all sectors and projects, with media uploaded directly to Cloudinary (auto-optimized via f_auto,q_auto).
             </p>
           </div>
 
@@ -809,17 +1038,39 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
               <ArrowUpRight className="w-3.5 h-3.5 text-[#fe1e34]" />
             </button>
 
-            {/* Seed Sectors Button (Admin only) */}
+            {/* Admin Cloud Sync, Starter Import & Cloudinary Migration */}
             {isAdmin && (
-              <button
-                type="button"
-                disabled={isMutating}
-                onClick={handleSeedSectors}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[8px] bg-[#171617] hover:bg-[#222122] border border-[#2c2b2c] hover:border-[#fe1e34]/60 text-[11px] font-mono uppercase tracking-[0.12em] text-[#d4d2d2] hover:text-[#fcfcfc] transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                <CloudUpload className="w-3.5 h-3.5 text-[#fe1e34]" />
-                <span>Sync Sectors to Cloud</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={handleSeedSectors}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[8px] bg-[#171617] hover:bg-[#222122] border border-[#2c2b2c] hover:border-[#fe1e34]/60 text-[11px] font-mono uppercase tracking-[0.12em] text-[#d4d2d2] hover:text-[#fcfcfc] transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  <CloudUpload className="w-3.5 h-3.5 text-[#fe1e34]" />
+                  <span>Sync Sectors</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isMutating || Boolean(migrationStatus)}
+                  onClick={handleSeedStarterArchive}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[8px] bg-[#171617] hover:bg-[#222122] border border-[#2c2b2c] hover:border-emerald-400/60 text-[11px] font-mono uppercase tracking-[0.12em] text-[#d4d2d2] hover:text-[#fcfcfc] transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  <Database className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Import Starter Archive</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isMutating || Boolean(migrationStatus)}
+                  onClick={handleMigrateAssetsToCloudinary}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[8px] bg-[#171617] hover:bg-[#222122] border border-[#2c2b2c] hover:border-cyan-400/60 text-[11px] font-mono uppercase tracking-[0.12em] text-[#d4d2d2] hover:text-[#fcfcfc] transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Migrate Assets to Cloudinary</span>
+                </button>
+              </>
             )}
 
             {/* Google Admin Auth Control */}
@@ -877,32 +1128,47 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
           </div>
         )}
 
-        {(authError || syncError || gmailError || toast) && (
+        {(migrationStatus || fetchError || authError || syncError || gmailError || toast) && (
           <div
             className={`rounded-[10px] px-4 py-3 border flex items-center justify-between gap-3 text-xs font-mono ${
-              toast?.type === 'success'
-                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                : 'bg-red-950/40 border-[#fe1e34]/50 text-red-200'
+              migrationStatus
+                ? 'bg-cyan-950/40 border-cyan-500/40 text-cyan-200'
+                : toast?.type === 'success'
+                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                  : 'bg-red-950/40 border-[#fe1e34]/50 text-red-200'
             }`}
           >
             <div className="flex items-center gap-2">
-              {toast?.type === 'success' ? (
+              {migrationStatus ? (
+                <Cloud className="w-4 h-4 text-cyan-400 shrink-0 animate-pulse" />
+              ) : toast?.type === 'success' ? (
                 <Check className="w-4 h-4 text-emerald-400 shrink-0" />
               ) : (
                 <Sparkles className="w-4 h-4 text-[#fe1e34] shrink-0" />
               )}
-              <span>{toast?.text || gmailError || authError || syncError}</span>
+              <span>{migrationStatus || toast?.text || fetchError || gmailError || authError || syncError}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setToast(null);
-                clearErrors();
-              }}
-              className="text-current opacity-70 hover:opacity-100"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {fetchError && (
+                <button
+                  type="button"
+                  onClick={retrySync}
+                  className="px-2.5 py-1 rounded bg-[#fe1e34] text-white text-[10px] font-bold uppercase tracking-wider"
+                >
+                  Retry
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setToast(null);
+                  clearErrors();
+                }}
+                className="text-current opacity-70 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1244,9 +1510,26 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                   })
                 )
               ) : activeTab === 'sectors' ? (
-                visibleSectors.length === 0 ? (
+                isLoadingPortfolio && allSectors.length === 0 ? (
+                  <div className="p-3 space-y-2.5">
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <div
+                        key={`crm-sector-skel-${idx}`}
+                        className="flex items-center gap-3 p-2.5 rounded-[8px] bg-[#151415] animate-pulse"
+                      >
+                        <div className="w-12 h-10 rounded-[6px] bg-white/10 shrink-0" />
+                        <div className="flex-1 space-y-1.5">
+                          <div className="h-3 w-2/3 rounded bg-white/10" />
+                          <div className="h-2.5 w-1/2 rounded bg-white/[0.06]" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : visibleSectors.length === 0 ? (
                   <div className="p-8 text-center text-xs font-mono text-[#737373]">
-                    No sectors match your filter.
+                    {allSectors.length === 0
+                      ? 'No sectors in Firestore yet. Sign in as Studio Admin and click "Import Starter Archive" or "Sync Sectors".'
+                      : 'No sectors match your filter.'}
                   </div>
                 ) : (
                   visibleSectors.map((sector) => {
@@ -1269,6 +1552,8 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                             <img
                               src={sector.thumbnail}
                               alt={sector.label}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           ) : null}
@@ -1297,9 +1582,26 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                     );
                   })
                 )
+              ) : isLoadingPortfolio && allProjects.length === 0 ? (
+                <div className="p-3 space-y-2.5">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={`crm-proj-skel-${idx}`}
+                      className="flex items-center gap-3 p-2.5 rounded-[8px] bg-[#151415] animate-pulse"
+                    >
+                      <div className="w-12 h-10 rounded-[6px] bg-white/10 shrink-0" />
+                      <div className="flex-1 space-y-1.5">
+                        <div className="h-3 w-3/4 rounded bg-white/10" />
+                        <div className="h-2.5 w-1/2 rounded bg-white/[0.06]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               ) : visibleProjects.length === 0 ? (
                 <div className="p-8 text-center text-xs font-mono text-[#737373]">
-                  No projects match this filter.
+                  {allProjects.length === 0
+                    ? 'No projects in Firestore yet. Click "Import Starter Archive" or "New Project".'
+                    : 'No projects match this filter.'}
                 </div>
               ) : (
                 visibleProjects.slice(0, 120).map((project) => {
@@ -1322,6 +1624,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                             src={project.heroImage}
                             alt={project.title}
                             loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         ) : null}
@@ -1618,7 +1921,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#1a191a] hover:bg-[#262526] border border-[#302f30] text-[10px] font-mono uppercase tracking-wider text-[#fcfcfc] transition-colors"
                           >
                             <Upload className="w-3 h-3 text-[#fe1e34]" />
-                            <span>{uploadingImage ? 'Compressing...' : 'Upload Image'}</span>
+                            <span>{uploadingImage ? 'Uploading...' : 'Upload to Cloudinary'}</span>
                           </button>
                         </div>
                       </div>
@@ -1629,7 +1932,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                         onChange={(e) =>
                           setSectorDraft({ ...sectorDraft, thumbnail: e.target.value })
                         }
-                        placeholder="/portfolio_assets/... or https://..."
+                        placeholder="https://res.cloudinary.com/scp4btzq/... or https://..."
                         className="w-full px-3.5 py-2.5 rounded-[8px] bg-[#0a0a0b] border border-[#262525] focus:border-[#fe1e34] text-xs font-mono text-[#d4d2d2] focus:outline-none"
                       />
 
@@ -1641,7 +1944,10 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                           </div>
                           <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
                             {sectorProjectThumbs.map((proj) => {
-                              const active = sectorDraft.thumbnail === proj.heroImage;
+                              const active =
+                                Boolean(sectorDraft.thumbnail) &&
+                                stripCloudinaryAutoTransforms(sectorDraft.thumbnail) ===
+                                  stripCloudinaryAutoTransforms(proj.heroImage);
                               return (
                                 <button
                                   key={proj.id}
@@ -1655,16 +1961,26 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                                   }
                                   title={proj.title}
                                   className={`aspect-square rounded-[6px] overflow-hidden border transition-all ${
+                                    proj.removeHeroBackground
+                                      ? 'bg-[radial-gradient(#2c2b2c_1px,transparent_1px)] [background-size:8px_8px] bg-[#161617]'
+                                      : 'bg-[#0b0b0c]'
+                                  } ${
                                     active
                                       ? 'border-[#fe1e34] ring-1 ring-[#fe1e34]'
                                       : 'border-[#262525] hover:border-[#fcfcfc]/50 opacity-80 hover:opacity-100'
                                   }`}
                                 >
                                   <img
-                                    src={proj.heroImage}
+                                    src={optimizeCloudinaryUrl(
+                                      proj.heroImage,
+                                      Boolean(proj.removeHeroBackground)
+                                    )}
                                     alt={proj.title}
                                     loading="lazy"
-                                    className="w-full h-full object-cover"
+                                    decoding="async"
+                                    className={`w-full h-full ${
+                                      proj.removeHeroBackground ? 'object-contain' : 'object-cover'
+                                    }`}
                                   />
                                 </button>
                               );
@@ -1676,16 +1992,32 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                   </div>
 
                   {/* Live Discipline Fan Card Preview */}
+                  {(() => {
+                    const resolvedPreviewThumb =
+                      applyProjectBgRemovalToSectors([sectorDraft], allProjects)[0]?.thumbnail ||
+                      '';
+                    const previewIsCutout = resolvedPreviewThumb.includes('/e_background_removal/');
+                    return (
                   <div className="space-y-2.5">
                     <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#7d7b7b]">
                       Live Fan Card Preview
                     </div>
-                    <div className="relative group w-full max-w-[230px] aspect-[3/4] rounded-[18px] overflow-hidden border border-[#fe1e34]/70 bg-[#0b0b0c] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.85)]">
-                      {sectorDraft.thumbnail ? (
+                    <div
+                      className={`relative group w-full max-w-[230px] aspect-[3/4] rounded-[18px] overflow-hidden border border-[#fe1e34]/70 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.85)] ${
+                        previewIsCutout
+                          ? 'bg-gradient-to-b from-[#1a191f] via-[#111014] to-[#08080a]'
+                          : 'bg-[#0b0b0c]'
+                      }`}
+                    >
+                      {resolvedPreviewThumb ? (
                         <img
-                          src={sectorDraft.thumbnail}
+                          src={resolvedPreviewThumb}
                           alt={sectorDraft.label}
-                          className="w-full h-full object-cover"
+                          loading="lazy"
+                          decoding="async"
+                          className={`w-full h-full ${
+                            previewIsCutout ? 'object-contain p-3' : 'object-cover'
+                          }`}
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-xs font-mono text-[#525252]">
@@ -1734,6 +2066,8 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                       Renaming this sector also updates the 3D Ribbon intro text and every linked project&apos;s discipline badge.
                     </div>
                   </div>
+                    );
+                  })()}
                 </div>
               </div>
             ) : activeTab === 'projects' && projectDraft ? (
@@ -1754,7 +2088,21 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                       type="button"
                       onClick={() => {
                         soundFX.playSelect();
-                        onPreviewProject(projectDraft);
+                        const alignedFlags = alignGalleryRemoveBackground(
+                          projectDraft.galleryRemoveBackground,
+                          projectDraft.galleryImages.length
+                        );
+                        onPreviewProject({
+                          ...projectDraft,
+                          heroImage: optimizeCloudinaryUrl(
+                            projectDraft.heroImage,
+                            Boolean(projectDraft.removeHeroBackground)
+                          ),
+                          galleryImages: projectDraft.galleryImages.map((img, i) =>
+                            optimizeCloudinaryUrl(img, alignedFlags[i])
+                          ),
+                          galleryRemoveBackground: alignedFlags,
+                        });
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#1a191a] hover:bg-[#252425] border border-[#2f2e2f] text-[11px] font-mono text-[#fcfcfc] transition-colors whitespace-nowrap"
                     >
@@ -1817,7 +2165,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                           <span>Project Imagery &amp; Showcase Gallery</span>
                         </div>
                         <p className="text-[11px] text-[#7d7b7b]">
-                          Reorder frames, swap the hero cover, upload compressed renders, or attach hosted HTTPS URLs.
+                          Reorder frames, swap the hero cover, upload renders directly to Cloudinary, or attach hosted HTTPS URLs.
                         </p>
                       </div>
 
@@ -1837,14 +2185,27 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                     </div>
 
                     {/* Hero Image Bar */}
-                    <div className="grid grid-cols-1 md:grid-cols-[110px_minmax(0,1fr)] gap-3 items-center p-3 rounded-[8px] bg-[#121112] border border-[#222122]">
-                      <div className="relative group aspect-[16/10] w-full rounded-[6px] overflow-hidden bg-[#080808] border border-[#262525]">
+                    <div className="grid grid-cols-1 md:grid-cols-[120px_minmax(0,1fr)] gap-3 items-center p-3 rounded-[8px] bg-[#121112] border border-[#222122]">
+                      <div
+                        className={`relative group aspect-[16/10] w-full rounded-[6px] overflow-hidden border border-[#262525] ${
+                          projectDraft.removeHeroBackground
+                            ? 'bg-[radial-gradient(#2c2b2c_1px,transparent_1px)] [background-size:10px_10px] bg-[#161617]'
+                            : 'bg-[#080808]'
+                        }`}
+                      >
                         {projectDraft.heroImage ? (
                           <>
                             <img
-                              src={projectDraft.heroImage}
+                              src={optimizeCloudinaryUrl(
+                                projectDraft.heroImage,
+                                Boolean(projectDraft.removeHeroBackground)
+                              )}
                               alt="Hero Cover"
-                              className="w-full h-full object-cover"
+                              loading="lazy"
+                              decoding="async"
+                              className={`w-full h-full ${
+                                projectDraft.removeHeroBackground ? 'object-contain' : 'object-cover'
+                              }`}
                             />
                             <button
                               type="button"
@@ -1867,7 +2228,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                         ) : null}
                       </div>
                       <div className="space-y-2 min-w-0">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#fe1e34] font-semibold">
                             Primary Hero Cover Image
                           </span>
@@ -1878,7 +2239,27 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                             onChange={handleProjectHeroUpload}
                             className="hidden"
                           />
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label
+                              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-[5px] border text-[10px] font-mono cursor-pointer select-none transition-colors ${
+                                projectDraft.removeHeroBackground
+                                  ? 'bg-[#2a1216] border-[#fe1e34]/70 text-[#fcfcfc]'
+                                  : 'bg-[#171617] border-[#2c2b2c] text-[#b5b2b2] hover:border-[#3e3c3d]'
+                              }`}
+                              title={
+                                isCloudinaryUrl(projectDraft.heroImage)
+                                  ? 'Injects /e_background_removal/w_1000,c_limit/f_webp,q_auto/ via Cloudinary without modifying original file'
+                                  : 'Applies automatically once image is hosted on Cloudinary'
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(projectDraft.removeHeroBackground)}
+                                onChange={(e) => toggleHeroRemoveBackground(e.target.checked)}
+                                className="w-3 h-3 accent-[#fe1e34] cursor-pointer"
+                              />
+                              <span>Remove Background</span>
+                            </label>
                             {projectDraft.heroImage && (
                               <button
                                 type="button"
@@ -1904,7 +2285,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#1c1b1c] hover:bg-[#272627] border border-[#302f30] text-[10px] font-mono uppercase text-[#fcfcfc]"
                             >
                               <Upload className="w-3 h-3 text-[#fe1e34]" />
-                              <span>{uploadingImage ? 'Compressing...' : 'Upload Hero'}</span>
+                              <span>{uploadingImage ? 'Uploading...' : 'Upload Hero'}</span>
                             </button>
                           </div>
                         </div>
@@ -1914,7 +2295,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                           onChange={(e) =>
                             setProjectDraft({ ...projectDraft, heroImage: e.target.value })
                           }
-                          placeholder="/portfolio_assets/... or https://..."
+                          placeholder="https://res.cloudinary.com/scp4btzq/... or https://..."
                           className="w-full px-3 py-2 rounded-[6px] bg-[#0a0a0b] border border-[#262525] focus:border-[#fe1e34] text-xs font-mono text-[#d4d2d2] focus:outline-none"
                         />
                       </div>
@@ -1947,20 +2328,33 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                         {projectDraft.galleryImages.map((imgUrl, idx) => {
-                          const isHero = projectDraft.heroImage === imgUrl;
+                          const isHero =
+                            Boolean(projectDraft.heroImage) &&
+                            stripCloudinaryAutoTransforms(projectDraft.heroImage) ===
+                              stripCloudinaryAutoTransforms(imgUrl);
+                          const frameRemoveBg = Boolean(projectDraft.galleryRemoveBackground?.[idx]);
                           return (
                             <div
-                              key={`${idx}-${imgUrl.slice(0, 48)}`}
+                              key={`${idx}-${stripCloudinaryAutoTransforms(imgUrl).slice(0, 48)}`}
                               className={`rounded-[8px] overflow-hidden bg-[#131213] border transition-colors ${
                                 isHero ? 'border-[#fe1e34]' : 'border-[#262525]'
                               }`}
                             >
-                              <div className="relative group aspect-[4/3] bg-[#080808]">
+                              <div
+                                className={`relative group aspect-[4/3] ${
+                                  frameRemoveBg
+                                    ? 'bg-[radial-gradient(#2c2b2c_1px,transparent_1px)] [background-size:10px_10px] bg-[#161617]'
+                                    : 'bg-[#080808]'
+                                }`}
+                              >
                                 <img
-                                  src={imgUrl}
+                                  src={optimizeCloudinaryUrl(imgUrl, frameRemoveBg)}
                                   alt={`Frame ${idx + 1}`}
                                   loading="lazy"
-                                  className="w-full h-full object-cover"
+                                  decoding="async"
+                                  className={`w-full h-full ${
+                                    frameRemoveBg ? 'object-contain' : 'object-cover'
+                                  }`}
                                 />
                                 <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-[3px] bg-black/75 text-[9px] font-mono text-[#fcfcfc] tabular-nums pointer-events-none">
                                   {String(idx + 1).padStart(2, '0')}
@@ -1989,7 +2383,29 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                                   <Pencil className="w-3 h-3" />
                                 </button>
                               </div>
-                              <div className="p-1.5 flex items-center justify-between gap-1 bg-[#100f10]">
+                              <label
+                                className={`px-2 py-1.5 flex items-center gap-1.5 border-t border-[#1e1d1e] text-[10px] font-mono cursor-pointer select-none transition-colors ${
+                                  frameRemoveBg
+                                    ? 'bg-[#221114] text-[#fcfcfc]'
+                                    : 'bg-[#121112] text-[#9e9b9b] hover:text-[#fcfcfc]'
+                                }`}
+                                title={
+                                  isCloudinaryUrl(imgUrl)
+                                    ? 'Injects /e_background_removal/w_1000,c_limit/f_webp,q_auto/ via Cloudinary without modifying original file'
+                                    : 'Applies automatically once image is hosted on Cloudinary'
+                                }
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={frameRemoveBg}
+                                  onChange={(e) =>
+                                    toggleGalleryRemoveBackground(idx, e.target.checked)
+                                  }
+                                  className="w-3 h-3 accent-[#fe1e34] cursor-pointer shrink-0"
+                                />
+                                <span className="truncate">Remove Background</span>
+                              </label>
+                              <div className="p-1.5 flex items-center justify-between gap-1 bg-[#100f10] border-t border-[#1b1a1b]">
                                 <div className="flex items-center gap-1">
                                   <button
                                     type="button"
@@ -1999,6 +2415,12 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                                         ...projectDraft,
                                         galleryImages: reorderGalleryImages(
                                           projectDraft.galleryImages,
+                                          idx,
+                                          idx - 1
+                                        ),
+                                        galleryRemoveBackground: reorderBooleanFlags(
+                                          projectDraft.galleryRemoveBackground,
+                                          projectDraft.galleryImages.length,
                                           idx,
                                           idx - 1
                                         ),
@@ -2020,6 +2442,12 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                                           idx,
                                           idx + 1
                                         ),
+                                        galleryRemoveBackground: reorderBooleanFlags(
+                                          projectDraft.galleryRemoveBackground,
+                                          projectDraft.galleryImages.length,
+                                          idx,
+                                          idx + 1
+                                        ),
                                       })
                                     }
                                     title="Move later"
@@ -2034,7 +2462,11 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        setProjectDraft({ ...projectDraft, heroImage: imgUrl })
+                                        setProjectDraft({
+                                          ...projectDraft,
+                                          heroImage: imgUrl,
+                                          removeHeroBackground: frameRemoveBg,
+                                        })
                                       }
                                       title="Set as Hero Cover"
                                       className="p-1 rounded-[4px] bg-[#1a191a] hover:bg-[#fe1e34] text-[#b5b2b2] hover:text-white"
@@ -2045,16 +2477,24 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      const currentFlags = alignGalleryRemoveBackground(
+                                        projectDraft.galleryRemoveBackground,
+                                        projectDraft.galleryImages.length
+                                      );
                                       const nextGallery = projectDraft.galleryImages.filter(
                                         (_, i) => i !== idx
                                       );
+                                      const nextFlags = currentFlags.filter((_, i) => i !== idx);
                                       setProjectDraft({
                                         ...projectDraft,
                                         galleryImages: nextGallery,
-                                        heroImage:
-                                          projectDraft.heroImage === imgUrl
-                                            ? nextGallery[0] || ''
-                                            : projectDraft.heroImage,
+                                        galleryRemoveBackground: nextFlags,
+                                        heroImage: isHero
+                                          ? nextGallery[0] || ''
+                                          : projectDraft.heroImage,
+                                        removeHeroBackground: isHero
+                                          ? Boolean(nextFlags[0])
+                                          : Boolean(projectDraft.removeHeroBackground),
                                       });
                                     }}
                                     title="Remove frame"
@@ -2081,7 +2521,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                               handleAddGalleryUrl();
                             }
                           }}
-                          placeholder="Paste image URL (https://...) or studio asset path (/portfolio_assets/...)"
+                          placeholder="Paste Cloudinary or HTTPS image URL (https://res.cloudinary.com/scp4btzq/...)"
                           className="flex-1 min-w-0 px-3 py-2 rounded-[8px] bg-[#121112] border border-[#262525] focus:border-[#fe1e34] text-xs font-mono text-[#fcfcfc] placeholder:text-[#525252] focus:outline-none"
                         />
                         <button
@@ -2397,20 +2837,24 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                     <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
                       <span
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] border ${
-                          gmailAccessToken || backgroundRelayActive
-                            ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                          permanentRelayActive
+                            ? 'bg-emerald-950/50 border-emerald-400/50 text-emerald-300'
+                            : gmailAccessToken || backgroundRelayActive
+                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-300'
                             : 'bg-[#19181a] border-[#2e2c2e] text-[#b5b2b2]'
                         }`}
                       >
                         <Mail className="w-3.5 h-3.5" />
                         <span>
-                          {backgroundRelayActive && connectedGmailEmail
-                            ? `Auto-Send Active (24/7 Server Relay): ${connectedGmailEmail}`
+                          {permanentRelayActive
+                            ? `Permanent 24/7 Gmail SMTP Active: ${connectedGmailEmail || 'Configured'}`
+                            : backgroundRelayActive && connectedGmailEmail
+                            ? `Temporary Session Relay (Expires ~1h): ${connectedGmailEmail}`
                             : connectedGmailEmail
                             ? `Connected: ${connectedGmailEmail}`
                             : gmailAccessToken || backgroundRelayActive
                             ? 'Auto-Send Relay Active'
-                            : 'Gmail Auto-Sender Not Connected'}
+                            : 'Permanent Gmail Relay Not Configured'}
                         </span>
                       </span>
 
@@ -2423,12 +2867,19 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                           aria-label="Target studio Gmail address"
                           className="bg-transparent text-xs font-mono text-[#fcfcfc] focus:outline-none w-48"
                         />
+                        <button
+                          type="button"
+                          onClick={handleSaveTargetEmail}
+                          className="text-[10px] font-mono uppercase text-[#22d3ee] hover:underline cursor-pointer"
+                        >
+                          Save
+                        </button>
                       </div>
                     </div>
                     <p className="text-[11px] font-mono text-[#8e8d8d]">
-                      {backgroundRelayActive
-                        ? `Automatic background delivery is ON — every visitor submission is emailed automatically to ${recipientEmailOverride || DEFAULT_REQUEST_RECIPIENT_EMAIL} even when you close the site.`
-                        : `Connect your admin Gmail once below to enable automatic background delivery to ${recipientEmailOverride || DEFAULT_REQUEST_RECIPIENT_EMAIL} whenever a client submits a form.`}
+                      {permanentRelayActive
+                        ? `Permanent 24/7 delivery is ON — every client submission is emailed to ${recipientEmailOverride || defaultRecipientEmail} even when you are logged out or the server restarts.`
+                        : `For once-in-a-lifetime 24/7 delivery without logging in, set GMAIL_SMTP_USER and GMAIL_SMTP_APP_PASSWORD in your environment secrets (Google App Password).`}
                     </p>
                   </div>
 
@@ -2438,19 +2889,28 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                         type="button"
                         disabled={isMutating}
                         onClick={handleOpenBatchGmailConfirm}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] bg-[#fe1e34] hover:bg-[#dc192c] text-white text-[11px] font-mono font-semibold uppercase tracking-wider transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] bg-[#fe1e34] hover:bg-[#dc192c] text-white text-[11px] font-mono font-semibold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>Send All Unsent ({unsentRequests.length})</span>
                       </button>
                     )}
-                    {gmailAccessToken || backgroundRelayActive ? (
+                    {permanentRelayActive ? (
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        onClick={handleTestPermanentRelay}
+                        className="px-3.5 py-2 rounded-[8px] bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-500/40 text-[11px] font-mono text-emerald-300 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Send Test Email
+                      </button>
+                    ) : gmailAccessToken || backgroundRelayActive ? (
                       <button
                         type="button"
                         onClick={disconnectGmail}
-                        className="px-3.5 py-2 rounded-[8px] bg-[#1a191b] hover:bg-[#252427] border border-[#302e32] text-[11px] font-mono text-[#d4d2d2] transition-colors"
+                        className="px-3.5 py-2 rounded-[8px] bg-[#1a191b] hover:bg-[#252427] border border-[#302e32] text-[11px] font-mono text-[#d4d2d2] transition-colors cursor-pointer"
                       >
-                        Disconnect Auto-Relay
+                        Disconnect Session Relay
                       </button>
                     ) : (
                       <GoogleSignInButton
@@ -2462,7 +2922,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                             ? 'Connecting Gmail...'
                             : unsentRequests.length > 0
                             ? `Connect Admin Gmail & Send (${unsentRequests.length})`
-                            : 'Connect Admin Gmail for Auto-Send'
+                            : 'Connect Temporary Session Gmail'
                         }
                       />
                     )}

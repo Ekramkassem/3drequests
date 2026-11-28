@@ -1,11 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import {
-  SYNTHESIZER_IMAGE,
-  CHARACTER_BUST_IMAGE,
-  LATTICE_IMAGE,
-  CHRONO_ORB_IMAGE,
-} from '../data/studioData.ts';
+import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
+import { resolveCrmSectorHeroImage } from '../utils/portfolioCmsMath.ts';
 import { soundFX } from '../utils/soundFX.ts';
 import { ArrowUpRight, CheckCircle2, FileCode2, Layers, ShieldCheck } from 'lucide-react';
 
@@ -96,6 +92,33 @@ export const StudioStandardsMatrix: React.FC<StudioStandardsMatrixProps> = ({
   onRequestClick,
 }) => {
   const [activeFormat, setActiveFormat] = useState<FormatSpecItem>(FORMAT_SPECS[0]);
+  const { publishedSectors, publishedProjects, isLoadingPortfolio } = usePortfolioCms();
+
+  const tokenThumbnails = useMemo(
+    () => [
+      {
+        img: resolveCrmSectorHeroImage(publishedSectors, publishedProjects, ['product', 'industrial'], '', 0),
+        label: 'TOKEN 01 // NURBS CAD GEAR',
+        tag: '±0.02mm STEP',
+      },
+      {
+        img: resolveCrmSectorHeroImage(publishedSectors, publishedProjects, ['3dprint', 'prototyping'], '', 4),
+        label: 'TOKEN 02 // SLA TEST COUPON',
+        tag: '100% MANIFOLD',
+      },
+      {
+        img: resolveCrmSectorHeroImage(publishedSectors, publishedProjects, ['game-assets'], '', 3),
+        label: 'TOKEN 03 // UV SHADER BALL',
+        tag: 'ACEScg 8K PBR',
+      },
+      {
+        img: resolveCrmSectorHeroImage(publishedSectors, publishedProjects, ['character'], '', 1),
+        label: 'TOKEN 04 // SUB-D TOPOLOGY',
+        tag: 'CLEAN QUADS',
+      },
+    ],
+    [publishedSectors, publishedProjects]
+  );
 
   return (
     <section
@@ -150,25 +173,26 @@ export const StudioStandardsMatrix: React.FC<StudioStandardsMatrixProps> = ({
               </div>
             </div>
 
-            {/* 4 Floating 3D Calibration Tokens (Emblematica Section 6 Collage Homage) */}
+            {/* 4 Floating 3D Calibration Tokens */}
             <div className="grid grid-cols-2 gap-3.5 pt-2">
-              {[
-                { img: SYNTHESIZER_IMAGE, label: 'TOKEN 01 // NURBS CAD GEAR', tag: '±0.02mm STEP' },
-                { img: LATTICE_IMAGE, label: 'TOKEN 02 // SLA TEST COUPON', tag: '100% MANIFOLD' },
-                { img: CHRONO_ORB_IMAGE, label: 'TOKEN 03 // UV SHADER BALL', tag: 'ACEScg 8K PBR' },
-                { img: CHARACTER_BUST_IMAGE, label: 'TOKEN 04 // SUB-D TOPOLOGY', tag: 'CLEAN QUADS' },
-              ].map((tok, i) => (
+              {tokenThumbnails.map((tok, i) => (
                 <motion.div
                   key={i}
                   whileHover={{ y: -5, rotateZ: i % 2 === 0 ? 1.5 : -1.5 }}
                   transition={{ duration: 0.35 }}
                   className="p-2.5 rounded-[14px] bg-[#0d0c0e] border border-[#262525] hover:border-[#fe1e34] flex items-center gap-3 shadow-lg"
                 >
-                  <img
-                    src={tok.img}
-                    alt={tok.label}
-                    className="w-12 h-12 rounded-[10px] object-cover shrink-0 border border-white/10"
-                  />
+                  {isLoadingPortfolio || !tok.img ? (
+                    <div className="w-12 h-12 rounded-[10px] animate-pulse bg-white/[0.08] shrink-0 border border-white/10" />
+                  ) : (
+                    <img
+                      src={tok.img}
+                      alt={tok.label}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-12 h-12 rounded-[10px] object-cover shrink-0 border border-white/10"
+                    />
+                  )}
                   <div className="min-w-0">
                     <span className="block text-[9px] font-mono text-[#fe1e34] font-bold truncate">
                       {tok.tag}

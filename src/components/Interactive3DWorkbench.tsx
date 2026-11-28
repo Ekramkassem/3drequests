@@ -1,15 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import {
-  SYNTHESIZER_IMAGE,
-  CHARACTER_BUST_IMAGE,
-  LIQUID_CHROME_IMAGE,
-  LATTICE_IMAGE,
-  CHRONO_ORB_IMAGE,
-  PAVILION_IMAGE,
-  CURATED_PROJECTS,
-  DETAILED_SERVICES,
-} from '../data/studioData.ts';
+import { DETAILED_SERVICES } from '../data/studioData.ts';
+import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
+import { resolveCrmSectorHeroImage } from '../utils/portfolioCmsMath.ts';
 import { ProjectItem } from '../types.ts';
 import { soundFX } from '../utils/soundFX.ts';
 import { ArrowUpRight, Eye, Layers, Sparkles, Terminal, Sliders } from 'lucide-react';
@@ -25,6 +18,7 @@ export const Interactive3DWorkbench: React.FC<Interactive3DWorkbenchProps> = ({
   onSelectProject,
   onRequestClick,
 }) => {
+  const { publishedSectors, publishedProjects, isLoadingPortfolio } = usePortfolioCms();
   const stageRef = useRef<HTMLDivElement>(null);
   const centralCardRef = useRef<HTMLDivElement>(null);
 
@@ -70,64 +64,93 @@ export const Interactive3DWorkbench: React.FC<Interactive3DWorkbenchProps> = ({
     );
   };
 
-  // Floating 3D Cutout Artifacts around the workbench
-  const floatingArtifacts = [
-    {
-      id: 'slot-h1',
-      title: 'Chrono-Core Relic',
-      discipline: 'MECHANICAL CAD & RIG',
-      spec: 'TOLERANCE: ±0.02mm // 64.2K QUADS',
-      image: CHRONO_ORB_IMAGE,
-      project: CURATED_PROJECTS[5],
-      depth: 28,
-      positionClass: 'lg:top-6 lg:left-4',
-      floatDuration: 4.1,
-    },
-    {
-      id: 'slot-h2',
-      title: 'Etherea Android Bust',
-      discipline: 'CHARACTER SCULPTING',
-      spec: 'SUB-D LV2 // 8K UDIM SHADERS',
-      image: CHARACTER_BUST_IMAGE,
-      project: CURATED_PROJECTS[1],
-      depth: 42,
-      positionClass: 'lg:bottom-16 lg:left-8',
-      floatDuration: 4.8,
-    },
-    {
-      id: 'slot-h3',
-      title: 'Biomorphic Lattice 04',
-      discipline: '3D PRINT PROTOTYPING',
-      spec: '100% MANIFOLD // SLA CERAMIC',
-      image: LATTICE_IMAGE,
-      project: CURATED_PROJECTS[4],
-      depth: 35,
-      positionClass: 'lg:top-8 lg:right-6',
-      floatDuration: 3.9,
-    },
-    {
-      id: 'slot-h5',
-      title: 'Liquid Chrome Study',
-      discipline: '3D ANIMATION & SIMS',
-      spec: '60FPS FLIP SOLVER // 1.8M POLYS',
-      image: LIQUID_CHROME_IMAGE,
-      project: CURATED_PROJECTS[2],
-      depth: 48,
-      positionClass: 'lg:bottom-48 lg:left-[24%]',
-      floatDuration: 5.2,
-    },
-    {
-      id: 'slot-h7',
-      title: 'Solaria Glazed Pavilion',
-      discipline: 'ARCHITECTURAL & SPATIAL',
-      spec: 'NANITE READY // 1.42M POLYGONS',
-      image: PAVILION_IMAGE,
-      project: CURATED_PROJECTS[3],
-      depth: 30,
-      positionClass: 'lg:top-44 lg:left-[22%]',
-      floatDuration: 4.5,
-    },
-  ];
+  // Floating 3D Cutout Artifacts sourced strictly from Firestore
+  const floatingArtifacts = useMemo(() => {
+    const slots = [
+      {
+        id: 'slot-h1',
+        fallbackTitle: 'Industrial & Mechanical CAD',
+        discipline: 'MECHANICAL CAD & RIG',
+        spec: 'TOLERANCE: ±0.02mm // 64.2K QUADS',
+        candidates: ['industrial', 'mechanical', 'cad'],
+        fallbackIdx: 2,
+        depth: 28,
+        floatDuration: 4.1,
+      },
+      {
+        id: 'slot-h2',
+        fallbackTitle: 'Character Sculpting',
+        discipline: 'CHARACTER SCULPTING',
+        spec: 'SUB-D LV2 // 8K UDIM SHADERS',
+        candidates: ['character', 'sculpt'],
+        fallbackIdx: 1,
+        depth: 42,
+        floatDuration: 4.8,
+      },
+      {
+        id: 'slot-h3',
+        fallbackTitle: '3D Print Prototyping',
+        discipline: '3D PRINT PROTOTYPING',
+        spec: '100% MANIFOLD // SLA CERAMIC',
+        candidates: ['3dprint', 'prototyping'],
+        fallbackIdx: 4,
+        depth: 35,
+        floatDuration: 3.9,
+      },
+      {
+        id: 'slot-h5',
+        fallbackTitle: '3D Animation & Sims',
+        discipline: '3D ANIMATION & SIMS',
+        spec: '60FPS FLIP SOLVER // 1.8M POLYS',
+        candidates: ['animation', 'motion'],
+        fallbackIdx: 5,
+        depth: 48,
+        floatDuration: 5.2,
+      },
+      {
+        id: 'slot-h7',
+        fallbackTitle: 'Architectural & Spatial',
+        discipline: 'ARCHITECTURAL & SPATIAL',
+        spec: 'NANITE READY // 1.42M POLYGONS',
+        candidates: ['architecture', 'experimental'],
+        fallbackIdx: 6,
+        depth: 30,
+        floatDuration: 4.5,
+      },
+    ];
+
+    return slots.map((slot) => {
+      const matchedSector =
+        publishedSectors.find((s) => slot.candidates.some((c) => s.id.toLowerCase().includes(c))) ||
+        publishedSectors[slot.fallbackIdx % Math.max(1, publishedSectors.length)];
+      const proj =
+        publishedProjects.find((p) => p.category === matchedSector?.id) ||
+        publishedProjects[slot.fallbackIdx % Math.max(1, publishedProjects.length)];
+      const image = resolveCrmSectorHeroImage(
+        publishedSectors,
+        publishedProjects,
+        slot.candidates,
+        '',
+        slot.fallbackIdx
+      );
+
+      return {
+        ...slot,
+        title: proj?.title || matchedSector?.label || slot.fallbackTitle,
+        image,
+        project: proj || null,
+      };
+    });
+  }, [publishedSectors, publishedProjects]);
+
+  const centralProject = publishedProjects[0] || null;
+  const centralImage = resolveCrmSectorHeroImage(
+    publishedSectors,
+    publishedProjects,
+    ['product'],
+    '',
+    0
+  );
 
   return (
     <section
@@ -220,6 +243,7 @@ export const Interactive3DWorkbench: React.FC<Interactive3DWorkbenchProps> = ({
                   }}
                   onMouseLeave={() => setHoveredSlot(null)}
                   onClick={() => {
+                    if (!item.project) return;
                     soundFX.playSelect();
                     onSelectProject(item.project);
                   }}
@@ -231,17 +255,23 @@ export const Interactive3DWorkbench: React.FC<Interactive3DWorkbenchProps> = ({
                   } ${isDimmed ? 'opacity-55 scale-[0.98]' : 'opacity-100 hover:scale-[1.04]'}`}
                 >
                   <div className="relative aspect-[16/11] rounded-[10px] overflow-hidden bg-[#0c0c0e]">
-                    <img
-                      src={item.image}
-                      alt={item.title}
-                      className={`w-full h-full object-cover transition-all duration-500 ${
-                        shaderMode === 'clay'
-                          ? 'grayscale contrast-125 brightness-105'
-                          : shaderMode === 'wireframe'
-                          ? 'grayscale invert contrast-150 opacity-85'
-                          : ''
-                      }`}
-                    />
+                    {isLoadingPortfolio || !item.image ? (
+                      <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-transparent" />
+                    ) : (
+                      <img
+                        src={item.image}
+                        alt={item.title}
+                        loading="lazy"
+                        decoding="async"
+                        className={`w-full h-full object-cover transition-all duration-500 ${
+                          shaderMode === 'clay'
+                            ? 'grayscale contrast-125 brightness-105'
+                            : shaderMode === 'wireframe'
+                            ? 'grayscale invert contrast-150 opacity-85'
+                            : ''
+                        }`}
+                      />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-transparent to-transparent" />
                     <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#080808]/85 border border-white/10 text-[8px] font-mono text-[#fe1e34] uppercase tracking-wider">
                       {item.discipline}
@@ -273,26 +303,33 @@ export const Interactive3DWorkbench: React.FC<Interactive3DWorkbenchProps> = ({
               onMouseMove={handleCentralMouseMove}
               onMouseLeave={() => setLoupeCoords((prev) => ({ ...prev, active: false }))}
               onClick={() => {
+                if (!centralProject) return;
                 soundFX.playSelect();
-                onSelectProject(CURATED_PROJECTS[0]);
+                onSelectProject(centralProject);
               }}
               data-project-card="true"
-              data-project-title="Aura-1 Tactile Synthesizer"
+              data-project-title={centralProject?.title || 'Optical Workbench'}
               data-project-category="3-Pass Optical Inspector"
               className="relative w-full aspect-square rounded-[20px] overflow-hidden bg-[#0a0a0c] border-2 border-[#2e2d30] hover:border-[#fe1e34] cursor-crosshair shadow-[0_20px_60px_rgba(0,0,0,0.9)] group select-none"
             >
               {/* Pass 1: Base Active Pass (Beauty, Clay, or Wireframe) */}
-              <img
-                src={SYNTHESIZER_IMAGE}
-                alt="Aura-1 Tactile Synthesizer — Primary Pass"
-                className={`w-full h-full object-cover transition-all duration-500 ${
-                  shaderMode === 'clay'
-                    ? 'grayscale contrast-125 brightness-110'
-                    : shaderMode === 'wireframe'
-                    ? 'grayscale contrast-200 brightness-75 saturate-0'
-                    : ''
-                }`}
-              />
+              {isLoadingPortfolio || !centralImage ? (
+                <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-transparent" />
+              ) : (
+                <img
+                  src={centralImage}
+                  alt={centralProject?.title || 'Primary Pass'}
+                  loading="lazy"
+                  decoding="async"
+                  className={`w-full h-full object-cover transition-all duration-500 ${
+                    shaderMode === 'clay'
+                      ? 'grayscale contrast-125 brightness-110'
+                      : shaderMode === 'wireframe'
+                      ? 'grayscale contrast-200 brightness-75 saturate-0'
+                      : ''
+                  }`}
+                />
+              )}
 
               {/* Wireframe SVG Mesh Grid when in Wireframe mode */}
               {shaderMode === 'wireframe' && (
@@ -307,27 +344,31 @@ export const Interactive3DWorkbench: React.FC<Interactive3DWorkbenchProps> = ({
               )}
 
               {/* Interactive Optical Loupe Layer (Previews Next Shader / Wireframe X-Ray on Hover) */}
-              <div
-                className="pointer-events-none absolute inset-0 transition-opacity duration-200"
-                style={{
-                  opacity: loupeCoords.active ? 1 : 0,
-                  clipPath: `circle(95px at ${loupeCoords.x}% ${loupeCoords.y}%)`,
-                }}
-              >
-                <img
-                  src={SYNTHESIZER_IMAGE}
-                  alt="X-Ray Topology Pass"
-                  className="w-full h-full object-cover grayscale contrast-200 brightness-90"
-                />
+              {centralImage && (
                 <div
-                  className="absolute inset-0 opacity-65"
+                  className="pointer-events-none absolute inset-0 transition-opacity duration-200"
                   style={{
-                    backgroundImage:
-                      'linear-gradient(to right, rgba(254,30,52,0.55) 1px, transparent 1px), linear-gradient(to bottom, rgba(254,30,52,0.55) 1px, transparent 1px)',
-                    backgroundSize: '14px 14px',
+                    opacity: loupeCoords.active ? 1 : 0,
+                    clipPath: `circle(95px at ${loupeCoords.x}% ${loupeCoords.y}%)`,
                   }}
-                />
-              </div>
+                >
+                  <img
+                    src={centralImage}
+                    alt="X-Ray Topology Pass"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover grayscale contrast-200 brightness-90"
+                  />
+                  <div
+                    className="absolute inset-0 opacity-65"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(to right, rgba(254,30,52,0.55) 1px, transparent 1px), linear-gradient(to bottom, rgba(254,30,52,0.55) 1px, transparent 1px)',
+                      backgroundSize: '14px 14px',
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Optical Loupe HUD Ring */}
               {loupeCoords.active && (

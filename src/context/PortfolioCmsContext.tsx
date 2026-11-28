@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -29,11 +30,11 @@ import {
   getGmailAccessToken,
   googleProvider,
   handleFirestoreError,
+  logMobileFirebaseError,
   OperationType,
   setGmailAccessToken,
   testConnection,
 } from '../firebase.ts';
-import { MASTER_STUDIO_PROJECTS } from '../data/masterProjects.ts';
 import type {
   ClientRequestRecord,
   ClientRequestSource,
@@ -42,14 +43,20 @@ import type {
   ProjectItem,
 } from '../types.ts';
 import {
-  DEFAULT_PORTFOLIO_SECTORS,
+  CMS_LIMITS,
+  applyProjectBgRemovalToSectors,
   mergeProjectsWithOverrides,
   mergeSectorsWithOverrides,
   sanitizeProjectPayload,
   sanitizeSectorPayload,
+  slugifyCmsId,
   type RemoteProjectRecord,
   type RemoteSectorRecord,
 } from '../utils/portfolioCmsMath.ts';
+import {
+  isCloudinaryUrl,
+  uploadDataUrlOrUrlToCloudinary,
+} from '../utils/cloudinaryUpload.ts';
 import {
   buildClientRequestId,
   CLIENT_REQUEST_LIMITS,
@@ -82,7 +89,7 @@ export interface SubmitClientRequestInput {
 }
 
 interface PortfolioCmsContextValue {
-  // Live merged data for public portfolio (published only)
+  // Live Firestore-only data for public portfolio (published only)
   publishedSectors: PortfolioSectorItem[];
   publishedProjects: ProjectItem[];
   // Full admin view (includes drafts)
@@ -90,11 +97,15 @@ interface PortfolioCmsContextValue {
   allProjects: ProjectItem[];
   // Incoming client requests (admin live Firestore + current session submissions)
   clientRequests: ClientRequestRecord[];
-  // Raw cloud telemetry
+  // Raw cloud telemetry & loading state
   cloudSectorCount: number;
   cloudProjectCount: number;
   remoteSectorIds: Set<string>;
   remoteProjectIds: Set<string>;
+  sectorsLoading: boolean;
+  projectsLoading: boolean;
+  isLoadingPortfolio: boolean;
+  fetchError: string | null;
   // Auth, Gmail OAuth (in-memory only) & connection status
   authUser: User | null;
   authLoading: boolean;
@@ -107,14 +118,22 @@ interface PortfolioCmsContextValue {
   gmailAccessToken: string | null;
   connectedGmailEmail: string | null;
   backgroundRelayActive: boolean;
+  permanentRelayActive: boolean;
   isConnectingGmail: boolean;
   gmailError: string | null;
   defaultRecipientEmail: string;
   // Actions
+  retrySync: () => void;
   signInWithGoogle: () => Promise<boolean>;
   signOutAdmin: () => Promise<void>;
   connectGmailAccount: () => Promise<{ ok: boolean; email?: string; error?: string }>;
   disconnectGmail: () => Promise<void>;
+  testPermanentRelay: (
+    recipientEmail?: string
+  ) => Promise<{ ok: boolean; emailedTo?: string; error?: string }>;
+  updateRelayRecipientEmail: (
+    recipientEmail: string
+  ) => Promise<{ ok: boolean; recipientEmail?: string; error?: string }>;
   submitClientRequest: (
     input: SubmitClientRequestInput
   ) => Promise<{ ok: boolean; record?: ClientRequestRecord; error?: string }>;
@@ -138,13 +157,29 @@ interface PortfolioCmsContextValue {
   deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string }>;
   revertProjectToDefault: (projectId: string) => Promise<{ ok: boolean; error?: string }>;
   seedDefaultSectorsToCloud: () => Promise<{ ok: boolean; count?: number; error?: string }>;
+  seedStarterCatalogToCloud: (
+    onProgress?: (message: string) => void
+  ) => Promise<{
+    ok: boolean;
+    sectorsAdded: number;
+    projectsAdded: number;
+    sectorsSkipped: number;
+    projectsSkipped: number;
+    error?: string;
+  }>;
+  migrateAssetsToCloudinary: (
+    onProgress?: (message: string) => void
+  ) => Promise<{
+    ok: boolean;
+    updatedSectors: number;
+    updatedProjects: number;
+    uploadedImages: number;
+    error?: string;
+  }>;
   clearErrors: () => void;
 }
 
 const PortfolioCmsContext = createContext<PortfolioCmsContextValue | null>(null);
-
-const BUILT_IN_SECTOR_IDS = new Set(DEFAULT_PORTFOLIO_SECTORS.map((s) => s.id));
-const BUILT_IN_PROJECT_IDS = new Set(MASTER_STUDIO_PROJECTS.map((p) => p.id));
 
 export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -154,8 +189,12 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [isMutating, setIsMutating] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
 
+  const [sectorsLoading, setSectorsLoading] = useState<boolean>(true);
+  const [projectsLoading, setProjectsLoading] = useState<boolean>(true);
   const [remoteSectors, setRemoteSectors] = useState<RemoteSectorRecord[]>([]);
   const [remoteProjects, setRemoteProjects] = useState<RemoteProjectRecord[]>([]);
   const [remoteRequests, setRemoteRequests] = useState<ClientRequestRecord[]>([]);
@@ -167,6 +206,10 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
   const [connectedGmailEmail, setConnectedGmailEmail] = useState<string | null>(null);
   const [backgroundRelayActive, setBackgroundRelayActive] = useState<boolean>(false);
+  const [permanentRelayActive, setPermanentRelayActive] = useState<boolean>(false);
+  const [relayRecipientEmail, setRelayRecipientEmail] = useState<string>(
+    DEFAULT_REQUEST_RECIPIENT_EMAIL
+  );
   const [isConnectingGmail, setIsConnectingGmail] = useState<boolean>(false);
   const [gmailError, setGmailError] = useState<string | null>(null);
 
@@ -178,13 +221,26 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     });
     fetch('/api/gmail-relay/status')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { active?: boolean; connectedEmail?: string | null } | null) => {
-        if (!mounted || !data) return;
-        setBackgroundRelayActive(Boolean(data.active));
-        if (data.active && data.connectedEmail) {
-          setConnectedGmailEmail((prev) => prev || data.connectedEmail || null);
+      .then(
+        (
+          data: {
+            active?: boolean;
+            permanent?: boolean;
+            connectedEmail?: string | null;
+            recipientEmail?: string | null;
+          } | null
+        ) => {
+          if (!mounted || !data) return;
+          setBackgroundRelayActive(Boolean(data.active));
+          setPermanentRelayActive(Boolean(data.permanent));
+          if (data.active && data.connectedEmail) {
+            setConnectedGmailEmail((prev) => prev || data.connectedEmail || null);
+          }
+          if (data.recipientEmail && data.recipientEmail.includes('@')) {
+            setRelayRecipientEmail(data.recipientEmail);
+          }
         }
-      })
+      )
       .catch(() => {
         // Non-fatal
       });
@@ -231,16 +287,20 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return () => unsubscribe();
   }, []);
 
-  // 3. Real-time Firestore subscriptions for sectors & projects
-  // Public visitors query strictly `isPublished == true` so Firestore security rules permit list queries cleanly.
-  useEffect(() => {
-    if (authLoading) return;
+  // 3. Real-time Firestore subscriptions for sectors & projects (Firestore ONLY — no static fallback)
+  // Start public `isPublished == true` queries immediately without waiting for authLoading so mobile renders fast.
+  const useAdminCollection = !authLoading && isAdmin;
 
-    const sectorsQuery = isAdmin
+  useEffect(() => {
+    setSectorsLoading(true);
+    setProjectsLoading(true);
+    setFetchError(null);
+
+    const sectorsQuery = useAdminCollection
       ? collection(db, 'portfolio_sectors')
       : query(collection(db, 'portfolio_sectors'), where('isPublished', '==', true));
 
-    const projectsQuery = isAdmin
+    const projectsQuery = useAdminCollection
       ? collection(db, 'portfolio_projects')
       : query(collection(db, 'portfolio_projects'), where('isPublished', '==', true));
 
@@ -252,19 +312,20 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
           id: d.id,
         }));
         setRemoteSectors(docs);
+        setSectorsLoading(false);
+        setFetchError(null);
         setSyncError(null);
+        setIsConnected(true);
         setLastSyncedAt(Date.now());
       },
       (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'portfolio_sectors');
-        } catch (structuredErr) {
-          setSyncError(
-            structuredErr instanceof Error
-              ? 'Live sector sync paused — displaying bundled studio catalog.'
-              : 'Live sector sync error.'
-          );
-        }
+        const friendlyMsg = logMobileFirebaseError('portfolio_sectors subscription', err, {
+          adminMode: useAdminCollection,
+        });
+        setSectorsLoading(false);
+        setIsConnected(false);
+        setFetchError(friendlyMsg);
+        setSyncError(friendlyMsg);
       }
     );
 
@@ -276,19 +337,20 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
           id: d.id,
         }));
         setRemoteProjects(docs);
+        setProjectsLoading(false);
+        setFetchError(null);
         setSyncError(null);
+        setIsConnected(true);
         setLastSyncedAt(Date.now());
       },
       (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'portfolio_projects');
-        } catch (structuredErr) {
-          setSyncError(
-            structuredErr instanceof Error
-              ? 'Live project sync paused — displaying bundled studio catalog.'
-              : 'Live project sync error.'
-          );
-        }
+        const friendlyMsg = logMobileFirebaseError('portfolio_projects subscription', err, {
+          adminMode: useAdminCollection,
+        });
+        setProjectsLoading(false);
+        setIsConnected(false);
+        setFetchError(friendlyMsg);
+        setSyncError(friendlyMsg);
       }
     );
 
@@ -296,7 +358,16 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       unsubSectors();
       unsubProjects();
     };
-  }, [authLoading, isAdmin]);
+  }, [useAdminCollection, retryNonce]);
+
+  const retrySync = useCallback(() => {
+    setSectorsLoading(true);
+    setProjectsLoading(true);
+    setFetchError(null);
+    setSyncError(null);
+    testConnection().then((ok) => setIsConnected(ok));
+    setRetryNonce((n) => n + 1);
+  }, []);
 
   // 4. Real-time Firestore subscription for client requests (strictly admin-only)
   useEffect(() => {
@@ -348,37 +419,46 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setRemoteRequests(docs);
       },
       (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'client_requests');
-        } catch {
-          // Keep UI resilient
-        }
+        logMobileFirebaseError('client_requests subscription', err);
       }
     );
 
     return () => unsubRequests();
-  }, [authLoading, isAdmin]);
+  }, [authLoading, isAdmin, retryNonce]);
 
-  // Derived merged views
-  const publishedSectors = useMemo(
-    () => mergeSectorsWithOverrides(DEFAULT_PORTFOLIO_SECTORS, remoteSectors, false),
+  // Derived views strictly from Firestore (no static catalog defaults merged in)
+  const basePublishedSectors = useMemo(
+    () => mergeSectorsWithOverrides([], remoteSectors, false),
     [remoteSectors]
   );
 
-  const allSectors = useMemo(
-    () => mergeSectorsWithOverrides(DEFAULT_PORTFOLIO_SECTORS, remoteSectors, true),
+  const baseAllSectors = useMemo(
+    () => mergeSectorsWithOverrides([], remoteSectors, true),
     [remoteSectors]
   );
 
   const publishedProjects = useMemo(
-    () => mergeProjectsWithOverrides(MASTER_STUDIO_PROJECTS, remoteProjects, publishedSectors, false),
-    [remoteProjects, publishedSectors]
+    () => mergeProjectsWithOverrides([], remoteProjects, basePublishedSectors, false),
+    [remoteProjects, basePublishedSectors]
   );
 
   const allProjects = useMemo(
-    () => mergeProjectsWithOverrides(MASTER_STUDIO_PROJECTS, remoteProjects, allSectors, true),
-    [remoteProjects, allSectors]
+    () => mergeProjectsWithOverrides([], remoteProjects, baseAllSectors, true),
+    [remoteProjects, baseAllSectors]
   );
+
+  // Sync project Remove Background flags onto sector card thumbnails automatically
+  const publishedSectors = useMemo(
+    () => applyProjectBgRemovalToSectors(basePublishedSectors, publishedProjects),
+    [basePublishedSectors, publishedProjects]
+  );
+
+  const allSectors = useMemo(
+    () => applyProjectBgRemovalToSectors(baseAllSectors, allProjects),
+    [baseAllSectors, allProjects]
+  );
+
+  const isLoadingPortfolio = sectorsLoading || projectsLoading;
 
   const clientRequests = useMemo(() => {
     const map = new Map<string, ClientRequestRecord>();
@@ -526,8 +606,10 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const disconnectGmail = useCallback(async () => {
     clearGmailAccessToken();
     setGmailAccessTokenState(null);
-    setConnectedGmailEmail(null);
-    setBackgroundRelayActive(false);
+    if (!permanentRelayActive) {
+      setConnectedGmailEmail(null);
+      setBackgroundRelayActive(false);
+    }
     setGmailError(null);
     if (auth.currentUser) {
       try {
@@ -540,7 +622,86 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
         // Ignore network error
       }
     }
-  }, []);
+  }, [permanentRelayActive]);
+
+  const updateRelayRecipientEmail = useCallback(
+    async (
+      recipientEmail: string
+    ): Promise<{ ok: boolean; recipientEmail?: string; error?: string }> => {
+      const clean = recipientEmail.trim();
+      if (!auth.currentUser) {
+        return { ok: false, error: 'Admin sign-in required.' };
+      }
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        const res = await fetch('/api/gmail-relay/recipient', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ recipientEmail: clean }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          recipientEmail?: string;
+          error?: string;
+        } | null;
+        if (!res.ok || !data?.ok) {
+          return { ok: false, error: data?.error || 'Could not update target email.' };
+        }
+        setRelayRecipientEmail(data.recipientEmail || clean);
+        return { ok: true, recipientEmail: data.recipientEmail || clean };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to save target email.',
+        };
+      }
+    },
+    []
+  );
+
+  const testPermanentRelay = useCallback(
+    async (
+      recipientEmail?: string
+    ): Promise<{ ok: boolean; emailedTo?: string; error?: string }> => {
+      if (!auth.currentUser) {
+        return { ok: false, error: 'Admin sign-in required.' };
+      }
+      setIsMutating(true);
+      setGmailError(null);
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        const res = await fetch('/api/gmail-relay/test', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ recipientEmail: recipientEmail?.trim() || undefined }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          emailedTo?: string;
+          error?: string;
+        } | null;
+        if (!res.ok || !data?.ok) {
+          const msg = data?.error || 'Permanent Gmail SMTP test failed.';
+          setGmailError(msg);
+          return { ok: false, error: msg };
+        }
+        return { ok: true, emailedTo: data.emailedTo };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Permanent Gmail SMTP test failed.';
+        setGmailError(msg);
+        return { ok: false, error: msg };
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    []
+  );
 
   const signOutAdmin = useCallback(async () => {
     setAuthError(null);
@@ -676,13 +837,82 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       recipientEmail = DEFAULT_REQUEST_RECIPIENT_EMAIL
     ): Promise<{ ok: boolean; messageId?: string; error?: string }> => {
       const token = gmailAccessToken || getGmailAccessToken();
+      const targetEmail = recipientEmail.trim() || relayRecipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL;
+
+      // Priority 1: Use Permanent 24/7 Server Gmail SMTP Relay (works without OAuth re-login)
+      if (permanentRelayActive && auth.currentUser) {
+        setIsMutating(true);
+        setGmailError(null);
+        try {
+          const idToken = await auth.currentUser.getIdToken();
+          const res = await fetch('/api/gmail-relay/send-record', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ record: req, recipientEmail: targetEmail }),
+          });
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            messageId?: string;
+            error?: string;
+          } | null;
+          if (!res.ok || !data?.ok) {
+            throw new Error(data?.error || 'Permanent server Gmail relay send failed.');
+          }
+          const msgId = String(data.messageId || 'smtp-sent').slice(
+            0,
+            CLIENT_REQUEST_LIMITS.GMAIL_ID_MAX
+          );
+          const updatedRecord: ClientRequestRecord = {
+            ...req,
+            status: 'emailed',
+            emailStatus: 'sent',
+            emailedTo: targetEmail,
+            gmailMessageId: msgId,
+            emailError: undefined,
+          };
+          setSessionRequests((prev) =>
+            prev.some((r) => r.id === req.id)
+              ? prev.map((r) => (r.id === req.id ? updatedRecord : r))
+              : [updatedRecord, ...prev]
+          );
+          if (isAdmin) {
+            await updateDoc(doc(db, 'client_requests', req.id), {
+              status: 'emailed',
+              emailStatus: 'sent',
+              emailedTo: targetEmail,
+              gmailMessageId: msgId,
+              emailError: '',
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          return { ok: true, messageId: msgId };
+        } catch (err) {
+          const errorMsg =
+            err instanceof Error ? err.message : 'Failed to send email via permanent server relay.';
+          setGmailError(errorMsg);
+          if (isAdmin) {
+            await updateDoc(doc(db, 'client_requests', req.id), {
+              emailStatus: 'failed',
+              emailedTo: targetEmail,
+              emailError: errorMsg.slice(0, CLIENT_REQUEST_LIMITS.EMAIL_ERROR_MAX),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          return { ok: false, error: errorMsg };
+        } finally {
+          setIsMutating(false);
+        }
+      }
+
       if (!token) {
         const msg = 'Connect your Google account with Gmail permissions before sending.';
         setGmailError(msg);
         return { ok: false, error: msg };
       }
 
-      const targetEmail = recipientEmail.trim() || DEFAULT_REQUEST_RECIPIENT_EMAIL;
       const formatted = formatClientRequestEmail(req, targetEmail);
       setIsMutating(true);
       setGmailError(null);
@@ -736,7 +966,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setIsMutating(false);
       }
     },
-    [gmailAccessToken, isAdmin]
+    [gmailAccessToken, isAdmin, permanentRelayActive, relayRecipientEmail]
   );
 
   const sendAllPendingClientRequests = useCallback(
@@ -863,7 +1093,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [authUser, isAdmin]
   );
 
-  // CRUD: Delete Sector (hard-delete custom, soft-delete built-in)
+  // CRUD: Delete Sector directly from Firestore
   const deleteSector = useCallback(
     async (sectorId: string): Promise<{ ok: boolean; error?: string }> => {
       if (!authUser || !isAdmin) {
@@ -873,39 +1103,10 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const docRef = doc(db, 'portfolio_sectors', sectorId);
       setIsMutating(true);
       try {
-        if (!BUILT_IN_SECTOR_IDS.has(sectorId)) {
-          await deleteDoc(docRef);
-          return { ok: true };
-        }
-        const existingBase =
-          allSectors.find((s) => s.id === sectorId) ||
-          DEFAULT_PORTFOLIO_SECTORS.find((s) => s.id === sectorId);
-        if (!existingBase) return { ok: false, error: 'Sector not found.' };
-
-        const { payload, error } = sanitizeSectorPayload(
-          { ...existingBase, isDeleted: true, isPublished: false },
-          authUser.uid
-        );
-        if (!payload || error) return { ok: false, error: error || 'Invalid sector payload.' };
-
-        const existingSnap = await getDoc(docRef);
-        if (existingSnap.exists()) {
-          const { id: _id, ...updatable } = payload;
-          await updateDoc(docRef, { ...updatable, updatedAt: serverTimestamp() });
-        } else {
-          await setDoc(docRef, {
-            ...payload,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+        await deleteDoc(docRef);
         return { ok: true };
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.DELETE, docPath);
-        } catch {
-          // handled below
-        }
+        logMobileFirebaseError('Delete sector', err, { docPath });
         return {
           ok: false,
           error: err instanceof Error ? err.message : 'Failed to delete sector.',
@@ -914,7 +1115,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setIsMutating(false);
       }
     },
-    [authUser, isAdmin, allSectors]
+    [authUser, isAdmin]
   );
 
   const revertSectorToDefault = useCallback(
@@ -922,20 +1123,14 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (!authUser || !isAdmin) {
         return { ok: false, error: 'Admin sign-in required.' };
       }
-      const docPath = `portfolio_sectors/${sectorId}`;
       setIsMutating(true);
       try {
         await deleteDoc(doc(db, 'portfolio_sectors', sectorId));
         return { ok: true };
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.DELETE, docPath);
-        } catch {
-          // handled below
-        }
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Failed to revert sector.',
+          error: err instanceof Error ? err.message : 'Failed to remove sector document.',
         };
       } finally {
         setIsMutating(false);
@@ -992,7 +1187,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [authUser, isAdmin, sectorLabelLookup]
   );
 
-  // CRUD: Delete Project
+  // CRUD: Delete Project directly from Firestore
   const deleteProject = useCallback(
     async (projectId: string): Promise<{ ok: boolean; error?: string }> => {
       if (!authUser || !isAdmin) {
@@ -1002,40 +1197,10 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const docRef = doc(db, 'portfolio_projects', projectId);
       setIsMutating(true);
       try {
-        if (!BUILT_IN_PROJECT_IDS.has(projectId)) {
-          await deleteDoc(docRef);
-          return { ok: true };
-        }
-        const existingBase =
-          allProjects.find((p) => p.id === projectId) ||
-          MASTER_STUDIO_PROJECTS.find((p) => p.id === projectId);
-        if (!existingBase) return { ok: false, error: 'Project not found.' };
-
-        const { payload, error } = sanitizeProjectPayload(
-          { ...existingBase, isDeleted: true, isPublished: false },
-          authUser.uid,
-          sectorLabelLookup
-        );
-        if (!payload || error) return { ok: false, error: error || 'Invalid project payload.' };
-
-        const existingSnap = await getDoc(docRef);
-        if (existingSnap.exists()) {
-          const { id: _id, ...updatable } = payload;
-          await updateDoc(docRef, { ...updatable, updatedAt: serverTimestamp() });
-        } else {
-          await setDoc(docRef, {
-            ...payload,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+        await deleteDoc(docRef);
         return { ok: true };
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.DELETE, docPath);
-        } catch {
-          // handled below
-        }
+        logMobileFirebaseError('Delete project', err, { docPath });
         return {
           ok: false,
           error: err instanceof Error ? err.message : 'Failed to delete project.',
@@ -1044,7 +1209,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setIsMutating(false);
       }
     },
-    [authUser, isAdmin, allProjects, sectorLabelLookup]
+    [authUser, isAdmin]
   );
 
   const revertProjectToDefault = useCallback(
@@ -1052,20 +1217,14 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (!authUser || !isAdmin) {
         return { ok: false, error: 'Admin sign-in required.' };
       }
-      const docPath = `portfolio_projects/${projectId}`;
       setIsMutating(true);
       try {
         await deleteDoc(doc(db, 'portfolio_projects', projectId));
         return { ok: true };
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.DELETE, docPath);
-        } catch {
-          // handled below
-        }
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Failed to revert project.',
+          error: err instanceof Error ? err.message : 'Failed to remove project document.',
         };
       } finally {
         setIsMutating(false);
@@ -1074,7 +1233,7 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [authUser, isAdmin]
   );
 
-  // Batch Seed: sync all 8 default sectors into Firestore in one atomic batch
+  // Batch Seed Sectors (dynamic import so defaults are never bundled eagerly unless needed)
   const seedDefaultSectorsToCloud = useCallback(async (): Promise<{
     ok: boolean;
     count?: number;
@@ -1085,19 +1244,42 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
     setIsMutating(true);
     try {
+      const [{ DEFAULT_PORTFOLIO_SECTORS }, existingSectorsSnap] = await Promise.all([
+        import('../utils/portfolioCmsMath.ts'),
+        getDocs(collection(db, 'portfolio_sectors')),
+      ]);
+      const existingSectorIds = new Set<string>(remoteSectorIds);
+      existingSectorsSnap.forEach((d) => existingSectorIds.add(d.id));
+
       const batch = writeBatch(db);
       let written = 0;
 
       for (const sector of DEFAULT_PORTFOLIO_SECTORS) {
-        if (remoteSectorIds.has(sector.id)) continue;
-        const { payload } = sanitizeSectorPayload(sector, authUser.uid);
-        if (!payload) continue;
+        const canonicalId = slugifyCmsId(sector.id || sector.label, CMS_LIMITS.SECTOR_ID_MAX);
+        if (existingSectorIds.has(sector.id) || existingSectorIds.has(canonicalId)) continue;
+        let thumbUrl = sector.thumbnail;
+        if (thumbUrl && !isCloudinaryUrl(thumbUrl)) {
+          try {
+            thumbUrl = await uploadDataUrlOrUrlToCloudinary(
+              thumbUrl,
+              `3drequests/sectors/${canonicalId}`,
+              'thumb'
+            );
+          } catch (uploadErr) {
+            logMobileFirebaseError('Cloudinary sector seed upload', uploadErr, {
+              sectorId: canonicalId,
+            });
+          }
+        }
+        const { payload } = sanitizeSectorPayload({ ...sector, thumbnail: thumbUrl }, authUser.uid);
+        if (!payload || existingSectorIds.has(payload.id)) continue;
         const ref = doc(db, 'portfolio_sectors', payload.id);
         batch.set(ref, {
           ...payload,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        existingSectorIds.add(payload.id);
         written += 1;
       }
 
@@ -1106,19 +1288,322 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       return { ok: true, count: written };
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, 'portfolio_sectors');
-      } catch {
-        // handled below
-      }
+      const msg = logMobileFirebaseError('Seed default sectors', err);
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Failed to seed sectors to Firestore.',
+        error: msg,
       };
     } finally {
       setIsMutating(false);
     }
   }, [authUser, isAdmin, remoteSectorIds]);
+
+  // Dynamic-import Starter Catalog Seeder: imports all 217 original starter projects while strictly skipping/preserving any existing Firestore doc IDs
+  const seedStarterCatalogToCloud = useCallback(
+    async (
+      onProgress?: (message: string) => void
+    ): Promise<{
+      ok: boolean;
+      sectorsAdded: number;
+      projectsAdded: number;
+      sectorsSkipped: number;
+      projectsSkipped: number;
+      error?: string;
+    }> => {
+      if (!authUser || !isAdmin) {
+        return {
+          ok: false,
+          sectorsAdded: 0,
+          projectsAdded: 0,
+          sectorsSkipped: 0,
+          projectsSkipped: 0,
+          error: 'Admin sign-in required to import catalog to Firebase.',
+        };
+      }
+      setIsMutating(true);
+      let sectorsAdded = 0;
+      let projectsAdded = 0;
+      let sectorsSkipped = 0;
+      let projectsSkipped = 0;
+      try {
+        onProgress?.('Fetching existing Firestore document IDs to preserve your edits...');
+        const [
+          { DEFAULT_PORTFOLIO_SECTORS },
+          { MASTER_STUDIO_PROJECTS },
+          existingSectorsSnap,
+          existingProjectsSnap,
+        ] = await Promise.all([
+          import('../utils/portfolioCmsMath.ts'),
+          import('../data/masterProjects.ts'),
+          getDocs(collection(db, 'portfolio_sectors')),
+          getDocs(collection(db, 'portfolio_projects')),
+        ]);
+
+        // Union live Firestore IDs (including published, draft, and soft-deleted docs) with local state
+        const existingSectorIds = new Set<string>(remoteSectorIds);
+        existingSectorsSnap.forEach((d) => existingSectorIds.add(d.id));
+
+        const existingProjectIds = new Set<string>(remoteProjectIds);
+        existingProjectsSnap.forEach((d) => existingProjectIds.add(d.id));
+
+        // 1. Sectors (strictly create-only for missing IDs)
+        for (const sector of DEFAULT_PORTFOLIO_SECTORS) {
+          const canonicalSectorId = slugifyCmsId(sector.id || sector.label, CMS_LIMITS.SECTOR_ID_MAX);
+          if (existingSectorIds.has(sector.id) || existingSectorIds.has(canonicalSectorId)) {
+            sectorsSkipped += 1;
+            continue;
+          }
+          const sectorRef = doc(db, 'portfolio_sectors', canonicalSectorId);
+          const liveSectorSnap = await getDoc(sectorRef);
+          if (liveSectorSnap.exists()) {
+            existingSectorIds.add(canonicalSectorId);
+            sectorsSkipped += 1;
+            continue;
+          }
+
+          onProgress?.(`Uploading missing sector "${sector.label}" thumbnail to Cloudinary...`);
+          let thumbUrl = sector.thumbnail;
+          if (thumbUrl && !isCloudinaryUrl(thumbUrl)) {
+            thumbUrl = await uploadDataUrlOrUrlToCloudinary(
+              thumbUrl,
+              `3drequests/sectors/${canonicalSectorId}`,
+              'thumb'
+            );
+          }
+          const { payload } = sanitizeSectorPayload({ ...sector, thumbnail: thumbUrl }, authUser.uid);
+          if (!payload || existingSectorIds.has(payload.id)) {
+            sectorsSkipped += 1;
+            continue;
+          }
+          await setDoc(doc(db, 'portfolio_sectors', payload.id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          existingSectorIds.add(payload.id);
+          sectorsAdded += 1;
+        }
+
+        // 2. Projects (all 217 original starter projects; strictly skip any ID already in Firestore)
+        const missingProjects = MASTER_STUDIO_PROJECTS.filter((proj) => {
+          const canonicalId = slugifyCmsId(proj.id || proj.title, CMS_LIMITS.PROJECT_ID_MAX);
+          return !existingProjectIds.has(proj.id) && !existingProjectIds.has(canonicalId);
+        });
+        projectsSkipped = MASTER_STUDIO_PROJECTS.length - missingProjects.length;
+
+        for (let mIdx = 0; mIdx < missingProjects.length; mIdx++) {
+          const proj = missingProjects[mIdx];
+          const originalIndex = MASTER_STUDIO_PROJECTS.indexOf(proj);
+          const canonicalProjectId = slugifyCmsId(proj.id || proj.title, CMS_LIMITS.PROJECT_ID_MAX);
+
+          // Double-check live Firestore document existence right before uploading/writing so edits can NEVER be overwritten
+          const projectRef = doc(db, 'portfolio_projects', canonicalProjectId);
+          const liveProjectSnap = await getDoc(projectRef);
+          if (liveProjectSnap.exists()) {
+            existingProjectIds.add(canonicalProjectId);
+            projectsSkipped += 1;
+            continue;
+          }
+
+          onProgress?.(
+            `Importing missing project ${mIdx + 1}/${missingProjects.length} (preserving ${projectsSkipped} existing): ${proj.title}...`
+          );
+
+          const urlCache = new Map<string, string>();
+          let heroUrl = '';
+          if (proj.heroImage) {
+            heroUrl = await uploadDataUrlOrUrlToCloudinary(
+              proj.heroImage,
+              `3drequests/projects/${canonicalProjectId}`,
+              'hero'
+            );
+            urlCache.set(proj.heroImage, heroUrl);
+          }
+
+          const uploadedGallery: string[] = [];
+          for (let gIdx = 0; gIdx < (proj.galleryImages || []).length; gIdx++) {
+            const gSrc = proj.galleryImages[gIdx];
+            if (!gSrc) continue;
+            if (urlCache.has(gSrc)) {
+              uploadedGallery.push(urlCache.get(gSrc)!);
+            } else {
+              const gUrl = await uploadDataUrlOrUrlToCloudinary(
+                gSrc,
+                `3drequests/projects/${canonicalProjectId}`,
+                `frame-${gIdx + 1}`
+              );
+              if (gUrl) {
+                urlCache.set(gSrc, gUrl);
+                uploadedGallery.push(gUrl);
+              }
+            }
+          }
+
+          const { payload } = sanitizeProjectPayload(
+            {
+              ...proj,
+              heroImage: heroUrl,
+              galleryImages: uploadedGallery,
+              isPublished: true,
+              sortOrder: originalIndex >= 0 ? originalIndex : mIdx,
+            },
+            authUser.uid,
+            sectorLabelLookup
+          );
+          if (!payload || existingProjectIds.has(payload.id)) {
+            projectsSkipped += 1;
+            continue;
+          }
+          await setDoc(doc(db, 'portfolio_projects', payload.id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          existingProjectIds.add(payload.id);
+          projectsAdded += 1;
+        }
+
+        return { ok: true, sectorsAdded, projectsAdded, sectorsSkipped, projectsSkipped };
+      } catch (err) {
+        const msg = logMobileFirebaseError('Seed starter catalog', err);
+        return {
+          ok: false,
+          sectorsAdded,
+          projectsAdded,
+          sectorsSkipped,
+          projectsSkipped,
+          error: msg,
+        };
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [authUser, isAdmin, remoteSectorIds, remoteProjectIds, sectorLabelLookup]
+  );
+
+  // Migrate any existing Firestore portfolio docs that still reference local paths, base64 data URLs, or non-Cloudinary URLs into Cloudinary
+  const migrateAssetsToCloudinary = useCallback(
+    async (
+      onProgress?: (message: string) => void
+    ): Promise<{
+      ok: boolean;
+      updatedSectors: number;
+      updatedProjects: number;
+      uploadedImages: number;
+      error?: string;
+    }> => {
+      if (!authUser || !isAdmin) {
+        return {
+          ok: false,
+          updatedSectors: 0,
+          updatedProjects: 0,
+          uploadedImages: 0,
+          error: 'Admin sign-in required to migrate assets to Cloudinary.',
+        };
+      }
+      setIsMutating(true);
+      let updatedSectors = 0;
+      let updatedProjects = 0;
+      let uploadedImages = 0;
+
+      try {
+        for (const sector of allSectors) {
+          if (!sector.thumbnail || isCloudinaryUrl(sector.thumbnail)) continue;
+          onProgress?.(`Uploading sector thumbnail to Cloudinary: ${sector.label}...`);
+          const url = await uploadDataUrlOrUrlToCloudinary(
+            sector.thumbnail,
+            `3drequests/sectors/${sector.id}`,
+            'thumb'
+          );
+          uploadedImages += 1;
+          const { payload } = sanitizeSectorPayload({ ...sector, thumbnail: url }, authUser.uid);
+          if (payload) {
+            await updateDoc(doc(db, 'portfolio_sectors', sector.id), {
+              thumbnail: payload.thumbnail,
+              updatedBy: authUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+            updatedSectors += 1;
+          }
+        }
+
+        for (let i = 0; i < allProjects.length; i++) {
+          const project = allProjects[i];
+          const needsHero = Boolean(project.heroImage && !isCloudinaryUrl(project.heroImage));
+          const needsGallery = (project.galleryImages || []).some(
+            (img) => Boolean(img && !isCloudinaryUrl(img))
+          );
+          if (!needsHero && !needsGallery) continue;
+
+          onProgress?.(
+            `Uploading assets to Cloudinary for project ${i + 1}/${allProjects.length}: ${project.title}...`
+          );
+
+          let nextHero = project.heroImage;
+          const urlMap = new Map<string, string>();
+
+          if (needsHero && project.heroImage) {
+            nextHero = await uploadDataUrlOrUrlToCloudinary(
+              project.heroImage,
+              `3drequests/projects/${project.id}`,
+              'hero'
+            );
+            urlMap.set(project.heroImage, nextHero);
+            uploadedImages += 1;
+          }
+
+          const nextGallery: string[] = [];
+          for (let gIdx = 0; gIdx < (project.galleryImages || []).length; gIdx++) {
+            const gSrc = project.galleryImages[gIdx];
+            if (!gSrc) continue;
+            if (isCloudinaryUrl(gSrc)) {
+              nextGallery.push(gSrc);
+            } else if (urlMap.has(gSrc)) {
+              nextGallery.push(urlMap.get(gSrc)!);
+            } else {
+              const gUrl = await uploadDataUrlOrUrlToCloudinary(
+                gSrc,
+                `3drequests/projects/${project.id}`,
+                `frame-${gIdx + 1}`
+              );
+              urlMap.set(gSrc, gUrl);
+              nextGallery.push(gUrl);
+              uploadedImages += 1;
+            }
+          }
+
+          const { payload } = sanitizeProjectPayload(
+            { ...project, heroImage: nextHero, galleryImages: nextGallery },
+            authUser.uid,
+            sectorLabelLookup
+          );
+          if (payload) {
+            await updateDoc(doc(db, 'portfolio_projects', project.id), {
+              heroImage: payload.heroImage,
+              galleryImages: payload.galleryImages,
+              updatedBy: authUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+            updatedProjects += 1;
+          }
+        }
+
+        return { ok: true, updatedSectors, updatedProjects, uploadedImages };
+      } catch (err) {
+        const msg = logMobileFirebaseError('Cloudinary asset migration', err);
+        return {
+          ok: false,
+          updatedSectors,
+          updatedProjects,
+          uploadedImages,
+          error: msg,
+        };
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [authUser, isAdmin, allSectors, allProjects, sectorLabelLookup]
+  );
 
   const value: PortfolioCmsContextValue = {
     publishedSectors,
@@ -1130,6 +1615,10 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     cloudProjectCount: remoteProjects.filter((p) => !p.isDeleted).length,
     remoteSectorIds,
     remoteProjectIds,
+    sectorsLoading,
+    projectsLoading,
+    isLoadingPortfolio,
+    fetchError,
     authUser,
     authLoading,
     isAdmin,
@@ -1141,13 +1630,17 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     gmailAccessToken,
     connectedGmailEmail,
     backgroundRelayActive,
+    permanentRelayActive,
     isConnectingGmail,
     gmailError,
-    defaultRecipientEmail: DEFAULT_REQUEST_RECIPIENT_EMAIL,
+    defaultRecipientEmail: relayRecipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL,
+    retrySync,
     signInWithGoogle,
     signOutAdmin,
     connectGmailAccount,
     disconnectGmail,
+    testPermanentRelay,
+    updateRelayRecipientEmail,
     submitClientRequest,
     sendClientRequestEmail,
     sendAllPendingClientRequests,
@@ -1160,6 +1653,8 @@ export const PortfolioCmsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     deleteProject,
     revertProjectToDefault,
     seedDefaultSectorsToCloud,
+    seedStarterCatalogToCloud,
+    migrateAssetsToCloudinary,
     clearErrors,
   };
 

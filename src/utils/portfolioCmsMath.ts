@@ -1,4 +1,8 @@
 import type { PortfolioSectorItem, ProjectItem, SectorIconKey } from '../types.ts';
+import {
+  optimizeCloudinaryUrl,
+  stripCloudinaryAutoTransforms,
+} from './cloudinaryUpload.ts';
 
 export const CMS_LIMITS = {
   SECTOR_ID_MAX: 64,
@@ -156,6 +160,8 @@ export interface RemoteProjectRecord {
   year: string;
   heroImage: string;
   galleryImages: string[];
+  removeHeroBackground?: boolean;
+  galleryRemoveBackground?: boolean[];
   summary: string;
   creativeRationale: string;
   deliverables: string[];
@@ -250,7 +256,7 @@ export function mergeSectorsWithOverrides(
         label: override.label || base.label,
         subtitle: override.subtitle ?? base.subtitle,
         description: override.description ?? base.description ?? '',
-        thumbnail: override.thumbnail || base.thumbnail,
+        thumbnail: optimizeCloudinaryUrl(override.thumbnail || base.thumbnail),
         iconKey: coerceIconKey(override.iconKey || base.iconKey),
         sortOrder: Number.isInteger(override.sortOrder) ? override.sortOrder : base.sortOrder,
         isPublished: Boolean(override.isPublished),
@@ -262,6 +268,7 @@ export function mergeSectorsWithOverrides(
     } else {
       merged.push({
         ...base,
+        thumbnail: optimizeCloudinaryUrl(base.thumbnail),
         isCustom: false,
         isOverridden: false,
       });
@@ -277,7 +284,7 @@ export function mergeSectorsWithOverrides(
       label: remote.label || remote.id,
       subtitle: remote.subtitle || '',
       description: remote.description || '',
-      thumbnail: remote.thumbnail || '',
+      thumbnail: optimizeCloudinaryUrl(remote.thumbnail || ''),
       iconKey: coerceIconKey(remote.iconKey),
       sortOrder: Number.isInteger(remote.sortOrder) ? remote.sortOrder : 50,
       isPublished: Boolean(remote.isPublished),
@@ -321,6 +328,12 @@ export function mergeProjectsWithOverrides(
 
   for (const remote of customRemotes) {
     const dynamicSectorLabel = sectorLabelById.get(remote.category) || remote.categoryLabel || remote.category;
+    const rawGallery = Array.isArray(remote.galleryImages) ? remote.galleryImages : [];
+    const removeHeroBg = Boolean(remote.removeHeroBackground);
+    const galleryRemoveBg = alignGalleryRemoveBackground(
+      remote.galleryRemoveBackground,
+      rawGallery.length
+    );
     merged.push({
       id: remote.id,
       title: remote.title,
@@ -328,8 +341,12 @@ export function mergeProjectsWithOverrides(
       categoryLabel: dynamicSectorLabel,
       client: remote.client || '',
       year: remote.year || String(new Date().getFullYear()),
-      heroImage: remote.heroImage || remote.galleryImages?.[0] || '',
-      galleryImages: Array.isArray(remote.galleryImages) ? remote.galleryImages : [],
+      heroImage: optimizeCloudinaryUrl(remote.heroImage || rawGallery[0] || '', removeHeroBg),
+      galleryImages: rawGallery.map((img, idx) =>
+        optimizeCloudinaryUrl(img, galleryRemoveBg[idx])
+      ),
+      removeHeroBackground: removeHeroBg,
+      galleryRemoveBackground: galleryRemoveBg,
       summary: remote.summary || '',
       creativeRationale: remote.creativeRationale || '',
       deliverables: Array.isArray(remote.deliverables) ? remote.deliverables : [],
@@ -359,6 +376,15 @@ export function mergeProjectsWithOverrides(
       if (!includeUnpublished && !override.isPublished) continue;
       const dynamicSectorLabel =
         sectorLabelById.get(override.category) || override.categoryLabel || base.categoryLabel;
+      const rawGallery =
+        Array.isArray(override.galleryImages) && override.galleryImages.length > 0
+          ? override.galleryImages
+          : base.galleryImages;
+      const removeHeroBg = Boolean(override.removeHeroBackground);
+      const galleryRemoveBg = alignGalleryRemoveBackground(
+        override.galleryRemoveBackground,
+        rawGallery.length
+      );
       merged.push({
         id: base.id,
         title: override.title || base.title,
@@ -366,11 +392,12 @@ export function mergeProjectsWithOverrides(
         categoryLabel: dynamicSectorLabel,
         client: override.client ?? base.client,
         year: override.year ?? base.year,
-        heroImage: override.heroImage || base.heroImage,
-        galleryImages:
-          Array.isArray(override.galleryImages) && override.galleryImages.length > 0
-            ? override.galleryImages
-            : base.galleryImages,
+        heroImage: optimizeCloudinaryUrl(override.heroImage || base.heroImage, removeHeroBg),
+        galleryImages: rawGallery.map((img, idx) =>
+          optimizeCloudinaryUrl(img, galleryRemoveBg[idx])
+        ),
+        removeHeroBackground: removeHeroBg,
+        galleryRemoveBackground: galleryRemoveBg,
         summary: override.summary ?? base.summary,
         creativeRationale: override.creativeRationale ?? base.creativeRationale,
         deliverables: Array.isArray(override.deliverables) ? override.deliverables : base.deliverables,
@@ -394,8 +421,19 @@ export function mergeProjectsWithOverrides(
       });
     } else {
       const dynamicSectorLabel = sectorLabelById.get(base.category) || base.categoryLabel;
+      const removeHeroBg = Boolean(base.removeHeroBackground);
+      const galleryRemoveBg = alignGalleryRemoveBackground(
+        base.galleryRemoveBackground,
+        base.galleryImages.length
+      );
       merged.push({
         ...base,
+        heroImage: optimizeCloudinaryUrl(base.heroImage, removeHeroBg),
+        galleryImages: base.galleryImages.map((img, idx) =>
+          optimizeCloudinaryUrl(img, galleryRemoveBg[idx])
+        ),
+        removeHeroBackground: removeHeroBg,
+        galleryRemoveBackground: galleryRemoveBg,
         categoryLabel: dynamicSectorLabel,
         isPublished: true,
         isDeleted: false,
@@ -407,6 +445,88 @@ export function mergeProjectsWithOverrides(
   }
 
   return merged;
+}
+
+/**
+ * Propagates project-level Remove Background flags onto Portfolio Sector card thumbnails.
+ * Whenever a sector's thumbnail matches a project image with background removal enabled
+ * (or belongs to the sector's preferred hero project with removeHeroBackground enabled),
+ * the sector card thumbnail automatically receives /e_background_removal/f_webp,q_auto/.
+ */
+export function applyProjectBgRemovalToSectors(
+  sectors: PortfolioSectorItem[],
+  projects: ProjectItem[]
+): PortfolioSectorItem[] {
+  if (!sectors.length) return sectors;
+
+  const bgRemovedUrlBases = new Set<string>();
+  const projectById = new Map<string, ProjectItem>();
+
+  for (const project of projects) {
+    if (!project) continue;
+    projectById.set(project.id, project);
+
+    if (project.removeHeroBackground && project.heroImage) {
+      const heroBase = stripCloudinaryAutoTransforms(project.heroImage);
+      if (heroBase) bgRemovedUrlBases.add(heroBase);
+    }
+
+    if (Array.isArray(project.galleryImages) && Array.isArray(project.galleryRemoveBackground)) {
+      const len = Math.min(project.galleryImages.length, project.galleryRemoveBackground.length);
+      for (let i = 0; i < len; i += 1) {
+        if (project.galleryRemoveBackground[i] && project.galleryImages[i]) {
+          const frameBase = stripCloudinaryAutoTransforms(project.galleryImages[i]);
+          if (frameBase) bgRemovedUrlBases.add(frameBase);
+        }
+      }
+    }
+  }
+
+  return sectors.map((sector) => {
+    const preferredById = sector.preferredProjectId
+      ? projectById.get(sector.preferredProjectId)
+      : undefined;
+
+    if (!sector.thumbnail) {
+      const sectorProjects = projects.filter((p) => p.category === sector.id);
+      const fallbackPreferred =
+        preferredById ||
+        sectorProjects.find((p) => p.featured) ||
+        sectorProjects[0];
+      if (!fallbackPreferred?.heroImage) return sector;
+      return {
+        ...sector,
+        thumbnail: optimizeCloudinaryUrl(
+          fallbackPreferred.heroImage,
+          Boolean(fallbackPreferred.removeHeroBackground)
+        ),
+      };
+    }
+
+    const thumbBase = stripCloudinaryAutoTransforms(sector.thumbnail);
+    const shouldRemoveBg =
+      Boolean(thumbBase && bgRemovedUrlBases.has(thumbBase)) ||
+      Boolean(preferredById?.removeHeroBackground);
+
+    const nextThumb = optimizeCloudinaryUrl(sector.thumbnail, shouldRemoveBg);
+    if (nextThumb === sector.thumbnail) return sector;
+    return {
+      ...sector,
+      thumbnail: nextThumb,
+    };
+  });
+}
+
+export function alignGalleryRemoveBackground(
+  flags: boolean[] | undefined,
+  length: number
+): boolean[] {
+  const safeLen = Math.max(0, Math.min(length, CMS_LIMITS.MAX_ARRAY_ITEMS));
+  const result: boolean[] = [];
+  for (let i = 0; i < safeLen; i += 1) {
+    result.push(Boolean(flags && flags[i]));
+  }
+  return result;
 }
 
 export function reorderGalleryImages(
@@ -424,6 +544,28 @@ export function reorderGalleryImages(
     return [...images];
   }
   const next = [...images];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export function reorderBooleanFlags(
+  flags: boolean[] | undefined,
+  length: number,
+  fromIndex: number,
+  toIndex: number
+): boolean[] {
+  const aligned = alignGalleryRemoveBackground(flags, length);
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= aligned.length ||
+    toIndex >= aligned.length ||
+    fromIndex === toIndex
+  ) {
+    return aligned;
+  }
+  const next = [...aligned];
   const [moved] = next.splice(fromIndex, 1);
   next.splice(toIndex, 0, moved);
   return next;
@@ -469,7 +611,7 @@ export function sanitizeSectorPayload(
     return { payload: null, error: 'Sector title is required.' };
   }
 
-  const thumbnail = (input.thumbnail || '').trim();
+  const thumbnail = optimizeCloudinaryUrl((input.thumbnail || '').trim());
   if (!isValidImageReference(thumbnail)) {
     return {
       payload: null,
@@ -509,6 +651,8 @@ export interface SanitizedProjectPayload {
   year: string;
   heroImage: string;
   galleryImages: string[];
+  removeHeroBackground: boolean;
+  galleryRemoveBackground: boolean[];
   summary: string;
   creativeRationale: string;
   deliverables: string[];
@@ -556,7 +700,8 @@ export function sanitizeProjectPayload(
     return { payload: null, error: 'Valid sector assignment is required.' };
   }
 
-  const heroImage = (input.heroImage || '').trim();
+  // Persist clean non-destructive URLs in Firestore; background removal is controlled via boolean flags
+  const heroImage = optimizeCloudinaryUrl((input.heroImage || '').trim(), false);
   if (!isValidImageReference(heroImage)) {
     return {
       payload: null,
@@ -565,9 +710,14 @@ export function sanitizeProjectPayload(
   }
 
   const rawGallery = Array.isArray(input.galleryImages) ? input.galleryImages : [];
+  const rawRemoveFlags = Array.isArray(input.galleryRemoveBackground)
+    ? input.galleryRemoveBackground
+    : [];
   const galleryImages: string[] = [];
-  for (const rawImg of rawGallery.slice(0, CMS_LIMITS.MAX_ARRAY_ITEMS)) {
-    const trimmed = String(rawImg || '').trim();
+  const galleryFlags: boolean[] = [];
+  const maxItems = Math.min(rawGallery.length, CMS_LIMITS.MAX_ARRAY_ITEMS);
+  for (let i = 0; i < maxItems; i += 1) {
+    const trimmed = optimizeCloudinaryUrl(String(rawGallery[i] || '').trim(), false);
     if (!trimmed) continue;
     if (!isValidImageReference(trimmed)) {
       return {
@@ -576,12 +726,21 @@ export function sanitizeProjectPayload(
       };
     }
     galleryImages.push(trimmed);
+    galleryFlags.push(Boolean(rawRemoveFlags[i]));
   }
+
+  const removeHeroBackground = Boolean(input.removeHeroBackground);
 
   // Ensure hero image is included if gallery is empty and hero exists
   const finalHero = heroImage || galleryImages[0] || '';
   const finalGallery =
     galleryImages.length > 0 ? galleryImages : finalHero ? [finalHero] : [];
+  const finalGalleryRemoveBackground =
+    galleryImages.length > 0
+      ? galleryFlags
+      : finalHero
+        ? [removeHeroBackground]
+        : [];
 
   const resolvedCategoryLabel = (
     sectorLabelLookup?.get(category) ||
@@ -600,6 +759,8 @@ export function sanitizeProjectPayload(
     year: (input.year || String(new Date().getFullYear())).trim().slice(0, CMS_LIMITS.YEAR_MAX),
     heroImage: finalHero,
     galleryImages: finalGallery,
+    removeHeroBackground,
+    galleryRemoveBackground: finalGalleryRemoveBackground,
     summary: (input.summary || '').trim().slice(0, CMS_LIMITS.SUMMARY_MAX),
     creativeRationale: (input.creativeRationale || '').trim().slice(0, CMS_LIMITS.RATIONALE_MAX),
     deliverables: sanitizeStringList(input.deliverables, CMS_LIMITS.MAX_TAG_LENGTH),
@@ -680,7 +841,7 @@ export function resolveCrmSectorHeroImage(
   }
 
   if (!matchedSector) {
-    return fallbackImage;
+    return optimizeCloudinaryUrl(fallbackImage);
   }
 
   const sectorProjects = projects.filter((p) => p.category === matchedSector.id);
@@ -689,6 +850,21 @@ export function resolveCrmSectorHeroImage(
     sectorProjects.find((p) => p.featured) ||
     sectorProjects[0];
 
-  return matchedSector.thumbnail || preferred?.heroImage || fallbackImage;
+  if (matchedSector.thumbnail) {
+    const thumbHasBgRemoval =
+      matchedSector.thumbnail.includes('/e_background_removal/') ||
+      Boolean(
+        preferred &&
+          preferred.removeHeroBackground &&
+          (preferred.id === matchedSector.preferredProjectId ||
+            stripCloudinaryAutoTransforms(preferred.heroImage) ===
+              stripCloudinaryAutoTransforms(matchedSector.thumbnail))
+      );
+    return optimizeCloudinaryUrl(matchedSector.thumbnail, thumbHasBgRemoval);
+  }
+  if (preferred?.heroImage) {
+    return optimizeCloudinaryUrl(preferred.heroImage, Boolean(preferred.removeHeroBackground));
+  }
+  return optimizeCloudinaryUrl(fallbackImage);
 }
 

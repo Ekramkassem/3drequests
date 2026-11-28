@@ -1,19 +1,17 @@
 import {
   CreativeCapability,
   DetailedService,
-  ProjectItem,
   StudioApproachStage,
   TestimonialItem,
 } from '../types.ts';
-import { MASTER_STUDIO_PROJECTS } from './masterProjects.ts';
 
-export const HERO_SCULPTURE_IMAGE = '/portfolio_assets/PRJ-23_Solstice_Tourbillon_Watch/PRJ-23_Hero.jpg';
-export const LIQUID_CHROME_IMAGE = '/portfolio_assets/PRJ-28_Nitro_Zero_Beverage_Splash/PRJ-28_Hero.jpg';
-export const CHARACTER_BUST_IMAGE = '/character_assets/CH-02_Alder___Weathered_Cartographer_Bust/CH-02_View1_View_1___Textured_Portrait.jpg';
-export const SYNTHESIZER_IMAGE = '/portfolio_assets/PRJ-01_Aether_Acoustics_Halo_Headphones/PRJ-01_Hero.jpg';
-export const PAVILION_IMAGE = '/portfolio_assets/PRJ-20_Casa_Maris_Brutalist_Villa/PRJ-20_Twilight_Hero.jpg';
-export const LATTICE_IMAGE = '/portfolio_assets/PRJ-29_Voronoi_Gyro_Core_Puzzle/PRJ-29_Assembled_Hero.jpg';
-export const CHRONO_ORB_IMAGE = '/portfolio_assets/PRJ-08_Helios_Micro_Turbine/PRJ-08_Exploded_View.jpg';
+export const HERO_SCULPTURE_IMAGE = '';
+export const LIQUID_CHROME_IMAGE = '';
+export const CHARACTER_BUST_IMAGE = '';
+export const SYNTHESIZER_IMAGE = '';
+export const PAVILION_IMAGE = '';
+export const LATTICE_IMAGE = '';
+export const CHRONO_ORB_IMAGE = '';
 
 // 6 Creative Capabilities from Section 04.B
 export const CREATIVE_CAPABILITIES: CreativeCapability[] = [
@@ -85,10 +83,6 @@ export const CREATIVE_CAPABILITIES: CreativeCapability[] = [
     disciplines: ['Architectural Pavilions', 'Museum Monoliths', 'Spatial Environments'],
   },
 ];
-
-// Master Portfolio Archive with all 217 real studio commissions across all disciplines
-export const CURATED_PROJECTS: ProjectItem[] = MASTER_STUDIO_PROJECTS;
-export const FEATURED_PROJECTS: ProjectItem[] = MASTER_STUDIO_PROJECTS.filter((p) => p.featured);
 
 // 8 Detailed Services from Section 05
 export const DETAILED_SERVICES: DetailedService[] = [

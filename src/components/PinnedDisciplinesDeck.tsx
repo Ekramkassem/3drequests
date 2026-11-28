@@ -1,13 +1,4 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
-import {
-  SYNTHESIZER_IMAGE,
-  CHARACTER_BUST_IMAGE,
-  LIQUID_CHROME_IMAGE,
-  LATTICE_IMAGE,
-  CHRONO_ORB_IMAGE,
-  PAVILION_IMAGE,
-  HERO_SCULPTURE_IMAGE,
-} from '../data/studioData.ts';
 import { usePortfolioCms } from '../context/PortfolioCmsContext.tsx';
 import { resolveCrmSectorHeroImage } from '../utils/portfolioCmsMath.ts';
 import { soundFX } from '../utils/soundFX.ts';
@@ -42,7 +33,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: 'CUSTOM 3D MODELING',
     copy: 'From rough napkin sketches, 2D blueprints, or reference photographs to production-grade 3D assets built with clean topology and exact proportions.',
     specs: ['Sub-D Quad Meshes', 'Hard-Surface & Organic', '.OBJ / .FBX / .BLEND / .MAX'],
-    image: CHRONO_ORB_IMAGE,
+    image: '',
     sectorCandidates: ['game-assets', 'modeling'],
     fallbackSectorIndex: 3,
     bgColor: '#F3EFEF',
@@ -58,7 +49,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: 'PRODUCT DESIGN & VISUALIZATION',
     copy: 'Iterative 3D form development, CMF (Color, Material, Finish) exploration, and studio-grade visualization for physical products before tooling begins.',
     specs: ['CMF Variants', 'Packaging & Hardware', '4K–8K Print & Web Ready'],
-    image: SYNTHESIZER_IMAGE,
+    image: '',
     sectorCandidates: ['product'],
     fallbackSectorIndex: 0,
     bgColor: '#161920',
@@ -74,7 +65,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: '3D PRINTING & PROTOTYPES',
     copy: 'Watertight, manifold meshes engineered specifically for SLA, SLS, FDM, and MJF printing—complete with wall-thickness verification, keying, and tolerances.',
     specs: ['Manifold Checked', 'Multi-Part Keying & Hollowing', '.STL / .3MF / .STEP'],
-    image: LATTICE_IMAGE,
+    image: '',
     sectorCandidates: ['3dprint', 'prototyping', 'print'],
     fallbackSectorIndex: 4,
     bgColor: '#fe1e34',
@@ -90,7 +81,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: 'MECHANICAL & FUNCTIONAL MODELING',
     copy: 'Dimensionally accurate functional parts, enclosures, interlocking mechanisms, and exploded technical assemblies built for real-world fit and function.',
     specs: ['Parametric & Direct CAD', 'Fitment & Clearance', '.STEP / .IGES / .Parasolid'],
-    image: SYNTHESIZER_IMAGE,
+    image: '',
     sectorCandidates: ['industrial', 'mechanical', 'cad'],
     fallbackSectorIndex: 2,
     bgColor: '#E4E5E9',
@@ -106,7 +97,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: 'CHARACTER & COLLECTIBLE MODELING',
     copy: 'High-detail digital sculpting for stylized characters, gaming miniatures, vinyl toys, statues, and articulated collectibles ready for resin printing or rigging.',
     specs: ['High-Poly ZBrush/Blender Sculpts', 'Cut & Keyed for Print', 'Retopologized for Rigging'],
-    image: CHARACTER_BUST_IMAGE,
+    image: '',
     sectorCandidates: ['character', 'sculpt'],
     fallbackSectorIndex: 1,
     bgColor: '#1F1B2C',
@@ -122,7 +113,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: 'PRODUCT RENDERING',
     copy: 'Campaign-ready packshots, macro material close-ups, lifestyle staging, and e-commerce 360° turntables that outperform traditional studio photography.',
     specs: ['Physically Based Shaders', 'Multi-Pass EXR Compositing', '4K / 8K Stills'],
-    image: HERO_SCULPTURE_IMAGE,
+    image: '',
     sectorCandidates: ['architecture', 'rendering'],
     fallbackSectorIndex: 6,
     bgColor: '#ECEAE4',
@@ -138,7 +129,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: '3D ANIMATION & MOTION',
     copy: 'Feature-reveal product films, exploded-view technical animations, physics simulations, and social launch loops that explain complex products in seconds.',
     specs: ['60fps Product Films', 'Rigid/Soft-Body & Fluid Sims', 'ProRes / MP4 / WebM'],
-    image: LIQUID_CHROME_IMAGE,
+    image: '',
     sectorCandidates: ['animation', 'motion', 'cgi'],
     fallbackSectorIndex: 5,
     bgColor: '#1E2636',
@@ -154,7 +145,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
     title: 'CUSTOM VISUAL PRODUCTION',
     copy: 'Full-scale 3D environments, abstract brand worlds, interactive web 3D assets, and bespoke visual direction tailored for agencies, startups, and enterprise launches.',
     specs: ['Art Direction & Environments', 'Interactive Stage Design', 'Web-Optimized GLB / USDZ / Video'],
-    image: PAVILION_IMAGE,
+    image: '',
     sectorCandidates: ['experimental', 'custom'],
     fallbackSectorIndex: 7,
     bgColor: '#0E1015',
@@ -169,7 +160,7 @@ const DISCIPLINE_CARDS: DisciplineCardItem[] = [
 export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
   onRequestClick,
 }) => {
-  const { publishedSectors, publishedProjects } = usePortfolioCms();
+  const { publishedSectors, publishedProjects, isLoadingPortfolio } = usePortfolioCms();
 
   const liveDisciplineCards = useMemo(
     () =>
@@ -179,7 +170,7 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
           publishedSectors,
           publishedProjects,
           card.sectorCandidates,
-          card.image,
+          '',
           card.fallbackSectorIndex
         ),
       })),
@@ -309,12 +300,18 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
 
                 <div className="sm:col-span-5">
                   <div className="aspect-[4/3] rounded-[16px] overflow-hidden border border-black/15 bg-[#121118] shadow-lg">
-                    <img
-                      src={card.image}
-                      alt={card.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
+                    {isLoadingPortfolio || !card.image ? (
+                      <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-transparent" />
+                    ) : (
+                      <img
+                        src={card.image}
+                        alt={card.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
                   </div>
                 </div>
               </div>
@@ -461,12 +458,18 @@ export const PinnedDisciplinesDeck: React.FC<PinnedDisciplinesDeckProps> = ({
                     {/* Right 5 Columns: 3D Cutout Visual Showcase with Hover Elevation */}
                     <div className="col-span-5">
                       <div className="relative aspect-[4/3.6] rounded-[20px] overflow-hidden border border-black/15 bg-[#121118] shadow-2xl group-hover:-translate-y-2.5 group-hover:scale-[1.04] transition-all duration-500">
-                        <img
-                          src={card.image}
-                          alt={card.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
+                        {isLoadingPortfolio || !card.image ? (
+                          <div className="w-full h-full animate-pulse bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-transparent" />
+                        ) : (
+                          <img
+                            src={card.image}
+                            alt={card.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        )}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
                         <span className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-black/75 text-white text-[9px] font-mono uppercase tracking-wider">
                           DISCIPLINE #{card.num}

@@ -56,6 +56,8 @@ export interface ProjectItem {
   year: string;
   heroImage: string;
   galleryImages: string[];
+  removeHeroBackground?: boolean;
+  galleryRemoveBackground?: boolean[];
   summary: string;
   creativeRationale: string;
   deliverables: string[];

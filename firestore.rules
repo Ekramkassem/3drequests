@@ -105,8 +105,8 @@ service cloud.firestore {
     function isValidProjectData(data, projectId) {
       return data.keys().hasOnly([
           'id', 'title', 'category', 'categoryLabel', 'client', 'year',
-          'heroImage', 'galleryImages', 'summary', 'creativeRationale',
-          'deliverables', 'materials', 'dimensions', 'software',
+          'heroImage', 'galleryImages', 'removeHeroBackground', 'galleryRemoveBackground',
+          'summary', 'creativeRationale', 'deliverables', 'materials', 'dimensions', 'software',
           'technicalSpecs', 'featured', 'isPublished', 'isDeleted',
           'sortOrder', 'updatedBy', 'createdAt', 'updatedAt'
         ])
@@ -126,6 +126,12 @@ service cloud.firestore {
         && isStringBounded(data.year, 0, 16)
         && isValidImageRef(data.heroImage)
         && data.galleryImages is list && data.galleryImages.size() <= 20
+        && (!('removeHeroBackground' in data) || data.removeHeroBackground is bool)
+        && (!('galleryRemoveBackground' in data) || (
+          data.galleryRemoveBackground is list
+          && data.galleryRemoveBackground.size() <= 20
+          && (data.galleryRemoveBackground.size() == 0 || data.galleryRemoveBackground[0] is bool)
+        ))
         && isStringBounded(data.summary, 0, 1000)
         && isStringBounded(data.creativeRationale, 0, 2000)
         && data.deliverables is list && data.deliverables.size() <= 20
@@ -230,8 +236,8 @@ service cloud.firestore {
         && isValidProjectData(request.resource.data, projectId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'title', 'category', 'categoryLabel', 'client', 'year',
-          'heroImage', 'galleryImages', 'summary', 'creativeRationale',
-          'deliverables', 'materials', 'dimensions', 'software',
+          'heroImage', 'galleryImages', 'removeHeroBackground', 'galleryRemoveBackground',
+          'summary', 'creativeRationale', 'deliverables', 'materials', 'dimensions', 'software',
           'technicalSpecs', 'featured', 'isPublished', 'isDeleted',
           'sortOrder', 'updatedBy', 'updatedAt'
         ])

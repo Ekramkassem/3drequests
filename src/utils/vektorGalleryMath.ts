@@ -1,4 +1,5 @@
 import { ProjectItem } from '../types.ts';
+import { toCloudinaryThumbnailUrl } from './cloudinaryUpload.ts';
 
 export interface VektorCardSlot {
   index: number;
@@ -142,7 +143,7 @@ export function buildVektorSlots(projects: ProjectItem[]): VektorCardSlot[] {
     code: formatVektorCode(project.title, index),
     title: project.title,
     description: project.summary,
-    image: project.heroImage,
+    image: toCloudinaryThumbnailUrl(project.heroImage, Boolean(project.removeHeroBackground)),
     project,
   }));
 }

@@ -44,8 +44,7 @@ interface CountdownTimeLeft {
 }
 
 const PAYPAL_PUBLIC_CLIENT_ID =
-  (import.meta.env.VITE_PAYPAL_CLIENT_ID as string | undefined)?.trim() ||
-  'BAAd-nziQ99AhvqdT4IgV0IzAMUmoSCyb_J_PnzQfcj3avcX6BEa3ek2l3L_0MQWR_wzM_n2GSEmf6Bmtw';
+  (import.meta.env.VITE_PAYPAL_CLIENT_ID as string | undefined)?.trim() || '';
 
 interface PayPalJsButtonsInstance {
   render: (container: HTMLElement) => Promise<void>;

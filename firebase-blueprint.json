@@ -414,6 +414,165 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudioProduct3D": {
+      "title": "StudioProduct3D",
+      "description": "A sellable 3D model product configured in the Studio CRM with pricing, taxes, custom URL slug, 3D preview model, and Google Drive delivery links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "name": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "thumbnailUrl": { "type": "string", "maxLength": 260000 },
+        "priceUsd": { "type": "number" },
+        "taxMode": { "type": "string", "enum": ["percent", "fixed"] },
+        "taxValue": { "type": "number" },
+        "taxAmountUsd": { "type": "number" },
+        "totalUsd": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD"] },
+        "modelFormat": { "type": "string", "enum": ["glb", "gltf", "obj", "stl", "fbx", "3mf", "zip"] },
+        "modelFileName": { "type": "string", "maxLength": 180 },
+        "modelFileSizeBytes": { "type": "integer" },
+        "modelUrl": { "type": "string", "maxLength": 2000 },
+        "driveFileId": { "type": "string", "maxLength": 128 },
+        "driveShareUrl": { "type": "string", "maxLength": 1000 },
+        "driveDownloadUrl": { "type": "string", "maxLength": 1000 },
+        "files": {
+          "type": "array",
+          "description": "Optional multi-file delivery and 3D preview versions attached to this product (max 15).",
+          "maxItems": 15,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+              "label": { "type": "string", "maxLength": 80 },
+              "fileName": { "type": "string", "maxLength": 180 },
+              "format": { "type": "string", "enum": ["glb", "gltf", "obj", "stl", "fbx", "3mf", "zip"] },
+              "fileSizeBytes": { "type": "integer" },
+              "modelUrl": { "type": "string", "maxLength": 2000 },
+              "driveFileId": { "type": "string", "maxLength": 128 },
+              "driveShareUrl": { "type": "string", "maxLength": 1000 },
+              "driveDownloadUrl": { "type": "string", "maxLength": 1000 }
+            }
+          }
+        },
+        "proceduralPreset": { "type": "string", "enum": ["mecha-helm", "chrono-core", "sentinel-bust"] },
+        "isPublished": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "slug",
+        "name",
+        "description",
+        "thumbnailUrl",
+        "priceUsd",
+        "taxMode",
+        "taxValue",
+        "taxAmountUsd",
+        "totalUsd",
+        "currency",
+        "modelFormat",
+        "modelFileName",
+        "modelFileSizeBytes",
+        "modelUrl",
+        "driveFileId",
+        "driveShareUrl",
+        "driveDownloadUrl",
+        "proceduralPreset",
+        "isPublished",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProductOrder": {
+      "title": "ProductOrder",
+      "description": "Completed PayPal purchase record for a 3D product delivery.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 96, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "captureId": { "type": "string", "maxLength": 96 },
+        "productId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "productSlug": { "type": "string", "maxLength": 80 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "subtotalUsd": { "type": "number" },
+        "taxAmountUsd": { "type": "number" },
+        "totalUsd": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD"] },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "buyerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "paymentMethod": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["paid"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "captureId",
+        "productId",
+        "productSlug",
+        "productName",
+        "subtotalUsd",
+        "taxAmountUsd",
+        "totalUsd",
+        "currency",
+        "buyerName",
+        "buyerEmail",
+        "paymentMethod",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ProductView": {
+      "title": "ProductView",
+      "description": "Unique visitor page view event for a 3D product showcase link including visitor country.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "productId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "productSlug": { "type": "string", "maxLength": 80 },
+        "visitorId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "countryName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "productId",
+        "productSlug",
+        "visitorId",
+        "countryCode",
+        "countryName",
+        "createdAt"
+      ]
+    },
+    "ProductDownload": {
+      "title": "ProductDownload",
+      "description": "Recorded file download completion event tied to a paid 3D product order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orderId": { "type": "string", "maxLength": 96, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "productId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "productSlug": { "type": "string", "maxLength": 80 },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "buyerEmail": { "type": "string", "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "productId",
+        "productSlug",
+        "buyerName",
+        "buyerEmail",
+        "fileName",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -440,6 +599,30 @@
         "$ref": "#/entities/ClientRequest"
       },
       "description": "Incoming client contact briefs and commission requests queued for admin review and Gmail dispatch."
+    },
+    "/studio_products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/StudioProduct3D"
+      },
+      "description": "Published and draft 3D delivery products with pricing, tax, multi-file preview sources, and Google Drive links."
+    },
+    "/product_orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/ProductOrder"
+      },
+      "description": "Completed PayPal checkout orders for 3D model product downloads (admin-only PII read)."
+    },
+    "/product_views/{viewId}": {
+      "schema": {
+        "$ref": "#/entities/ProductView"
+      },
+      "description": "Unique product link visits with visitor country (append-only create, admin-only read)."
+    },
+    "/product_downloads/{downloadId}": {
+      "schema": {
+        "$ref": "#/entities/ProductDownload"
+      },
+      "description": "Recorded file downloads linked to completed orders (append-only create, admin-only read)."
     }
   }
 }

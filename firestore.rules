@@ -2,20 +2,10 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    // Collection: /portfolio_sectors/{sectorId}
-    // Collection: /portfolio_projects/{projectId}
-    // Collection: /admins/{uid}
-    // Collection: /client_requests/{requestId}
-    //   Fields: id, referenceCode, source, sectorId, sectorLabel, projectType,
-    //           executionTier (opt), addons (opt list<=20), budgetRange,
-    //           desiredTimeline, projectDescription, fileAttachmentName (opt),
-    //           requiresNda, name, email, company (opt), preferredChannel (opt),
-    //           status, emailStatus, emailedTo, gmailMessageId (opt),
-    //           emailError (opt), createdAt, updatedAt
-    // ===============================================================
+    // Default Catch-All Deny (Global Safety Net)
+    match /{document=**} {
+      allow read, write: if false;
+    }
 
     // Helper Functions
     function isAuthenticated() {
@@ -201,6 +191,132 @@ service cloud.firestore {
         && (!('emailError' in data) || isStringBounded(data.emailError, 0, 400));
     }
 
+    function isValidProductFileAsset(item) {
+      return item is map
+        && item.keys().hasOnly([
+          'id', 'label', 'fileName', 'format', 'fileSizeBytes',
+          'modelUrl', 'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'proceduralPreset'
+        ])
+        && item.keys().hasAll([
+          'id', 'label', 'fileName', 'format', 'fileSizeBytes',
+          'modelUrl', 'driveFileId', 'driveShareUrl', 'driveDownloadUrl'
+        ])
+        && isValidId(item.id, 64)
+        && isStringBounded(item.label, 1, 80)
+        && isStringBounded(item.fileName, 0, 180)
+        && item.format in ['glb', 'gltf', 'obj', 'stl', 'fbx', '3mf', 'zip']
+        && item.fileSizeBytes is int && item.fileSizeBytes >= 0
+        && isStringBounded(item.modelUrl, 0, 2000)
+        && isStringBounded(item.driveFileId, 0, 128)
+        && isStringBounded(item.driveShareUrl, 0, 1000)
+        && isStringBounded(item.driveDownloadUrl, 0, 1000)
+        && (!('proceduralPreset' in item) || item.proceduralPreset in ['mecha-helm', 'chrono-core', 'sentinel-bust']);
+    }
+
+    function isValidStudioProductData(data, productId) {
+      return data.keys().hasOnly([
+          'id', 'slug', 'name', 'description', 'thumbnailUrl',
+          'priceUsd', 'taxMode', 'taxValue', 'taxAmountUsd', 'totalUsd', 'currency',
+          'modelFormat', 'modelFileName', 'modelFileSizeBytes', 'modelUrl',
+          'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'files', 'proceduralPreset',
+          'isPublished', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'id', 'slug', 'name', 'description', 'thumbnailUrl',
+          'priceUsd', 'taxMode', 'taxValue', 'taxAmountUsd', 'totalUsd', 'currency',
+          'modelFormat', 'modelFileName', 'modelFileSizeBytes', 'modelUrl',
+          'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'proceduralPreset',
+          'isPublished', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(productId, 80)
+        && data.id == productId
+        && data.slug == productId
+        && isStringBounded(data.name, 1, 140)
+        && isStringBounded(data.description, 0, 2500)
+        && isValidImageRef(data.thumbnailUrl)
+        && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 100000
+        && data.taxMode in ['percent', 'fixed']
+        && data.taxValue is number && data.taxValue >= 0 && data.taxValue <= 50000
+        && data.taxAmountUsd is number && data.taxAmountUsd >= 0 && data.taxAmountUsd <= 50000
+        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 150000
+        && data.currency == 'USD'
+        && data.modelFormat in ['glb', 'gltf', 'obj', 'stl', 'fbx', '3mf', 'zip']
+        && isStringBounded(data.modelFileName, 0, 180)
+        && data.modelFileSizeBytes is int && data.modelFileSizeBytes >= 0
+        && isStringBounded(data.modelUrl, 0, 2000)
+        && isStringBounded(data.driveFileId, 0, 128)
+        && isStringBounded(data.driveShareUrl, 0, 1000)
+        && isStringBounded(data.driveDownloadUrl, 0, 1000)
+        && (!('files' in data) || (
+          data.files is list
+          && data.files.size() <= 15
+          && (data.files.size() == 0 || isValidProductFileAsset(data.files[0]))
+        ))
+        && data.proceduralPreset in ['mecha-helm', 'chrono-core', 'sentinel-bust']
+        && data.isPublished is bool
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidProductOrderData(data, orderId) {
+      return data.keys().hasOnly([
+          'orderId', 'captureId', 'productId', 'productSlug', 'productName',
+          'subtotalUsd', 'taxAmountUsd', 'totalUsd', 'currency',
+          'buyerName', 'buyerEmail', 'paymentMethod', 'status', 'createdAt'
+        ])
+        && data.keys().hasAll([
+          'orderId', 'captureId', 'productId', 'productSlug', 'productName',
+          'subtotalUsd', 'taxAmountUsd', 'totalUsd', 'currency',
+          'buyerName', 'buyerEmail', 'paymentMethod', 'status', 'createdAt'
+        ])
+        && isValidId(orderId, 96)
+        && data.orderId == orderId
+        && isStringBounded(data.captureId, 2, 96)
+        && isValidId(data.productId, 80)
+        && isStringBounded(data.productSlug, 2, 80)
+        && isStringBounded(data.productName, 1, 140)
+        && data.subtotalUsd is number && data.subtotalUsd >= 0 && data.subtotalUsd <= 100000
+        && data.taxAmountUsd is number && data.taxAmountUsd >= 0 && data.taxAmountUsd <= 50000
+        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 150000
+        && data.currency == 'USD'
+        && isStringBounded(data.buyerName, 1, 120)
+        && isValidEmail(data.buyerEmail)
+        && isStringBounded(data.paymentMethod, 1, 120)
+        && data.status == 'paid';
+    }
+
+    function isValidProductViewData(data, viewId) {
+      return data.keys().hasOnly([
+          'id', 'productId', 'productSlug', 'visitorId', 'countryCode', 'countryName', 'createdAt'
+        ])
+        && data.keys().hasAll([
+          'id', 'productId', 'productSlug', 'visitorId', 'countryCode', 'countryName', 'createdAt'
+        ])
+        && isValidId(viewId, 128)
+        && data.id == viewId
+        && isValidId(data.productId, 80)
+        && isStringBounded(data.productSlug, 2, 80)
+        && isValidId(data.visitorId, 64)
+        && isStringBounded(data.countryCode, 2, 8)
+        && isStringBounded(data.countryName, 1, 80);
+    }
+
+    function isValidProductDownloadData(data, downloadId) {
+      return data.keys().hasOnly([
+          'id', 'orderId', 'productId', 'productSlug', 'buyerName', 'buyerEmail', 'fileName', 'createdAt'
+        ])
+        && data.keys().hasAll([
+          'id', 'orderId', 'productId', 'productSlug', 'buyerName', 'buyerEmail', 'fileName', 'createdAt'
+        ])
+        && isValidId(downloadId, 128)
+        && data.id == downloadId
+        && isValidId(data.orderId, 96)
+        && isValidId(data.productId, 80)
+        && isStringBounded(data.productSlug, 2, 80)
+        && isStringBounded(data.buyerName, 1, 120)
+        && isStringBounded(data.buyerEmail, 0, 160)
+        && isStringBounded(data.fileName, 1, 180);
+    }
+
     // Portfolio Sectors Collection
     match /portfolio_sectors/{sectorId} {
       allow get, list: if resource.data.isPublished == true || isAdmin();
@@ -290,9 +406,58 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Default Catch-All Deny
-    match /{document=**} {
-      allow read, write: if false;
+    // Sellable 3D Delivery Products Collection
+    match /studio_products/{productId} {
+      allow get, list: if resource.data.isPublished == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidStudioProductData(request.resource.data, productId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidStudioProductData(request.resource.data, productId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'description', 'thumbnailUrl',
+          'priceUsd', 'taxMode', 'taxValue', 'taxAmountUsd', 'totalUsd', 'currency',
+          'modelFormat', 'modelFileName', 'modelFileSizeBytes', 'modelUrl',
+          'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'files', 'proceduralPreset',
+          'isPublished', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // Completed 3D Product Orders Collection (Append-only checkout record; admin-only PII read)
+    match /product_orders/{orderId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidProductOrderData(request.resource.data, orderId)
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // Product Page Views Analytics Collection (Append-only unique visit create; admin-only read)
+    match /product_views/{viewId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidProductViewData(request.resource.data, viewId)
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // Product File Download Tracking Collection (Append-only download event; admin-only read)
+    match /product_downloads/{downloadId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidProductDownloadData(request.resource.data, downloadId)
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if isAdmin();
     }
   }
 }

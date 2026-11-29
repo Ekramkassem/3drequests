@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Box,
   Check,
   Cloud,
   CloudUpload,
@@ -64,14 +65,17 @@ import { soundFX } from '../../utils/soundFX.ts';
 import { ImageEditorModal } from '../crm/ImageEditorModal.tsx';
 import { GoogleSignInButton } from '../GoogleSignInButton.tsx';
 import { GmailConfirmSendModal } from '../GmailConfirmSendModal.tsx';
+import { CrmProductsPanel } from '../crm/CrmProductsPanel.tsx';
 import type { CropPresetId } from '../../utils/imageEditorMath.ts';
 
 interface CrmDashboardPageProps {
   onNavigate: (page: PageType) => void;
   onPreviewProject: (project: ProjectItem) => void;
+  onOpenProductPage?: (slug: string) => void;
+  onOpenDownloadPreview?: (slug: string) => void;
 }
 
-type CollectionTab = 'sectors' | 'projects' | 'requests';
+type CollectionTab = 'sectors' | 'projects' | 'requests' | 'products';
 type FilterMode = 'all' | 'cloud' | 'drafts';
 type RequestFilterMode = 'all' | 'pending' | 'sent';
 type ImageEditTarget =
@@ -205,6 +209,8 @@ const TagArrayField: React.FC<{
 export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
   onNavigate,
   onPreviewProject,
+  onOpenProductPage,
+  onOpenDownloadPreview,
 }) => {
   const {
     allSectors,
@@ -253,7 +259,12 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
     clearErrors,
   } = usePortfolioCms();
 
-  const [activeTab, setActiveTab] = useState<CollectionTab>('sectors');
+  const [activeTab, setActiveTab] = useState<CollectionTab>(() => {
+    if (typeof window !== 'undefined' && window.location.hash.includes('tab=products')) {
+      return 'products';
+    }
+    return 'sectors';
+  });
   const [sectorFilter, setSectorFilter] = useState<string>('all');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [requestFilterMode, setRequestFilterMode] = useState<RequestFilterMode>('all');
@@ -1301,6 +1312,26 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                   </span>
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playSelect();
+                  setActiveTab('products');
+                  setConfirmDeleteKey(null);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-[8px] text-xs font-mono transition-colors ${
+                  activeTab === 'products'
+                    ? 'bg-[#fe1e34]/15 border border-[#fe1e34] text-[#fcfcfc] font-semibold'
+                    : 'bg-transparent border border-transparent text-[#b5b2b2] hover:bg-[#171617] hover:text-[#fcfcfc]'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Box className="w-3.5 h-3.5 text-[#22d3ee]" />
+                  <span>3D Products</span>
+                </span>
+                <span className="text-[9px] uppercase tracking-wider text-[#22d3ee]">NEW</span>
+              </button>
             </div>
 
             {/* Quick Create Actions */}
@@ -1308,6 +1339,18 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
               <div className="px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-[#6d6b6b]">
                 Quick Create
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playSelect();
+                  setActiveTab('products');
+                  setConfirmDeleteKey(null);
+                }}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-[8px] bg-[#22d3ee]/15 hover:bg-[#22d3ee]/25 border border-[#22d3ee]/45 text-[11px] font-mono font-semibold uppercase tracking-wider text-[#e0fbff] transition-colors"
+              >
+                <Box className="w-3.5 h-3.5 text-[#22d3ee]" />
+                <span>Create 3D Product</span>
+              </button>
               <button
                 type="button"
                 onClick={startNewSector}
@@ -1373,8 +1416,33 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
             </div>
           </aside>
 
-          {/* PANE 2: COLLECTION ITEMS LIST */}
-          <section className="rounded-[14px] bg-[#100f10] border border-[#262525] flex flex-col overflow-hidden lg:max-h-[calc(100vh-220px)]">
+          {activeTab === 'products' ? (
+            <CrmProductsPanel
+              isAdmin={isAdmin}
+              workspaceToken={gmailAccessToken}
+              connectedEmail={connectedGmailEmail}
+              isConnectingWorkspace={isConnectingGmail}
+              onConnectWorkspace={connectGmailAccount}
+              onOpenProductPage={(slug) => {
+                if (onOpenProductPage) {
+                  onOpenProductPage(slug);
+                } else {
+                  window.location.hash = `product/${encodeURIComponent(slug)}`;
+                }
+              }}
+              onOpenDownloadPreview={(slug) => {
+                if (onOpenDownloadPreview) {
+                  onOpenDownloadPreview(slug);
+                } else {
+                  window.location.hash = `download/${encodeURIComponent(slug)}?order=PREVIEW-${Date.now()}`;
+                }
+              }}
+              onToast={showToast}
+            />
+          ) : (
+            <>
+              {/* PANE 2: COLLECTION ITEMS LIST */}
+              <section className="rounded-[14px] bg-[#100f10] border border-[#262525] flex flex-col overflow-hidden lg:max-h-[calc(100vh-220px)]">
             <div className="p-3.5 border-b border-[#222122] space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-mono uppercase tracking-[0.14em] text-[#fcfcfc] font-semibold">
@@ -3146,6 +3214,8 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
               </div>
             )}
           </section>
+            </>
+          )}
         </div>
       </div>
 

@@ -663,10 +663,8 @@ async function startServer() {
   const PAYPAL_SECRET_99_PRICE_USD = 0.5;
   const PAYPAL_PROMO_CODE = 'BF60';
   const PAYPAL_SECRET_99_CODES = new Set(['TEST99']);
-  const PAYPAL_DEFAULT_CLIENT_ID =
-    'BAAd-nziQ99AhvqdT4IgV0IzAMUmoSCyb_J_PnzQfcj3avcX6BEa3ek2l3L_0MQWR_wzM_n2GSEmf6Bmtw';
   const PAYPAL_LIVE_API_BASE = 'https://api-m.paypal.com';
-  const PAYPAL_SANDBOX_API_BASE = 'https://api-m.sandbox.paypal.com';
+  const PAYPAL_ORDER_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 
   function resolvePayPalPromoPricing(rawPromo: unknown): {
     promoApplied: string | null;
@@ -701,34 +699,60 @@ async function startServer() {
 
   function resolvePayPalConfig() {
     const localEnv = readLocalEnvOverrides();
-    const clientId =
+    const envClientId =
       process.env.PAYPAL_CLIENT_ID?.trim() ||
       process.env.VITE_PAYPAL_CLIENT_ID?.trim() ||
-      localEnv.PAYPAL_CLIENT_ID ||
-      PAYPAL_DEFAULT_CLIENT_ID;
-    const clientSecret =
-      process.env.PAYPAL_CLIENT_SECRET?.trim() || localEnv.PAYPAL_CLIENT_SECRET || '';
-    const mode = (
-      process.env.PAYPAL_MODE?.trim() ||
-      localEnv.PAYPAL_MODE ||
-      'live'
-    ).toLowerCase();
-    return { clientId, clientSecret, mode };
+      '';
+    const envClientSecret = process.env.PAYPAL_CLIENT_SECRET?.trim() || '';
+    const envMode = (process.env.PAYPAL_MODE || '').trim().toLowerCase();
+
+    const localClientId =
+      localEnv.PAYPAL_CLIENT_ID?.trim() || localEnv.VITE_PAYPAL_CLIENT_ID?.trim() || '';
+    const localClientSecret = localEnv.PAYPAL_CLIENT_SECRET?.trim() || '';
+    const localMode = (localEnv.PAYPAL_MODE || '').trim().toLowerCase();
+
+    // Always run in PayPal Live mode. If process.env still carries stale sandbox
+    // credentials while .env.local supplies verified live credentials, prefer live.
+    const preferLocalLive =
+      envMode === 'sandbox' &&
+      localMode === 'live' &&
+      Boolean(localClientId && localClientSecret);
+
+    const clientId = preferLocalLive
+      ? localClientId
+      : envClientId || localClientId;
+    const clientSecret = preferLocalLive
+      ? localClientSecret
+      : envClientSecret || localClientSecret;
+
+    return {
+      clientId,
+      clientSecret,
+      mode: 'live' as const,
+      fallbackLive:
+        !preferLocalLive &&
+        localClientId &&
+        localClientSecret &&
+        (localClientId !== clientId || localClientSecret !== clientSecret)
+          ? { clientId: localClientId, clientSecret: localClientSecret }
+          : null,
+    };
   }
 
   async function getPayPalAuth(): Promise<{ accessToken: string; apiBase: string } | null> {
-    const { clientId, clientSecret, mode } = resolvePayPalConfig();
-    if (!clientId || !clientSecret) return null;
+    const { clientId, clientSecret, fallbackLive } = resolvePayPalConfig();
+    const credentialPairs: { clientId: string; clientSecret: string }[] = [];
+    if (clientId && clientSecret) {
+      credentialPairs.push({ clientId, clientSecret });
+    }
+    if (fallbackLive) {
+      credentialPairs.push(fallbackLive);
+    }
 
-    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-    const candidateBases =
-      mode === 'sandbox'
-        ? [PAYPAL_SANDBOX_API_BASE]
-        : [PAYPAL_LIVE_API_BASE];
-
-    for (const apiBase of candidateBases) {
+    for (const creds of credentialPairs) {
       try {
-        const tokenRes = await fetch(`${apiBase}/v1/oauth2/token`, {
+        const auth = Buffer.from(`${creds.clientId}:${creds.clientSecret}`).toString('base64');
+        const tokenRes = await fetch(`${PAYPAL_LIVE_API_BASE}/v1/oauth2/token`, {
           method: 'POST',
           headers: {
             Authorization: `Basic ${auth}`,
@@ -739,10 +763,10 @@ async function startServer() {
         if (!tokenRes.ok) continue;
         const data = (await tokenRes.json()) as { access_token?: string };
         if (data.access_token) {
-          return { accessToken: data.access_token, apiBase };
+          return { accessToken: data.access_token, apiBase: PAYPAL_LIVE_API_BASE };
         }
       } catch {
-        // Try next candidate environment base URL
+        // Try next live credential source if available
       }
     }
     return null;
@@ -754,6 +778,7 @@ async function startServer() {
     res.json({
       ok: true,
       mode: 'live',
+      apiBase: PAYPAL_LIVE_API_BASE,
       clientId,
       clientIdConfigured: Boolean(clientId),
       serverSecretConfigured: Boolean(clientSecret),
@@ -875,8 +900,8 @@ async function startServer() {
       paymentMethod?: string;
     };
 
-    if (!orderId || typeof orderId !== 'string') {
-      res.status(400).json({ ok: false, error: 'Missing PayPal orderId.' });
+    if (!orderId || typeof orderId !== 'string' || !PAYPAL_ORDER_ID_RE.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Missing or invalid PayPal orderId.' });
       return;
     }
 
@@ -884,7 +909,7 @@ async function startServer() {
       resolvePayPalPromoPricing(promoCode);
 
     const paypalAuth = await getPayPalAuth();
-    if (paypalAuth && !orderId.startsWith('PP-ORD-')) {
+    if (paypalAuth) {
       try {
         const capRes = await fetch(
           `${paypalAuth.apiBase}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
@@ -965,6 +990,511 @@ async function startServer() {
       ok: false,
       error: 'Unable to authenticate with PayPal Live API to capture this order.',
     });
+  });
+
+  // ============================================================================
+  // 6. 3D PRODUCT MODEL UPLOAD, GOOGLE DRIVE PROXY & DYNAMIC PAYPAL CHECKOUT
+  // ============================================================================
+  const STUDIO_3D_UPLOADS_DIR = path.join(__dirname, '.studio-3d-uploads');
+  try {
+    if (!fs.existsSync(STUDIO_3D_UPLOADS_DIR)) {
+      fs.mkdirSync(STUDIO_3D_UPLOADS_DIR, { recursive: true });
+    }
+  } catch {
+    // Non-fatal on read-only environments
+  }
+
+  // Admin-only direct binary 3D model upload (.glb, .gltf, .obj, .stl, .fbx, .3mf, .zip)
+  app.post(
+    '/api/products/upload-model',
+    express.raw({ type: '*/*', limit: '80mb' }),
+    async (req, res) => {
+      const authCheck = await verifyStudioAdminBearer(req.headers.authorization);
+      if (!authCheck.ok) {
+        res.status(403).json({ ok: false, error: authCheck.error });
+        return;
+      }
+
+      const rawName = String(req.headers['x-file-name'] || 'model.glb');
+      const safeExtMatch = rawName.toLowerCase().match(/\.(glb|gltf|obj|stl|fbx|3mf|zip)$/);
+      if (!safeExtMatch) {
+        res.status(400).json({
+          ok: false,
+          error: 'Unsupported 3D file format. Allowed: .glb, .gltf, .obj, .stl, .fbx, .3mf, .zip',
+        });
+        return;
+      }
+
+      const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (bodyBuf.length === 0) {
+        res.status(400).json({ ok: false, error: 'Empty 3D model payload.' });
+        return;
+      }
+
+      const baseSlug = rawName
+        .replace(/\.[^.]+$/, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'model';
+      const storedFileName = `${baseSlug}-${Date.now()}.${safeExtMatch[1]}`;
+      const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
+      const targetPath = path.resolve(baseDir, storedFileName);
+      if (!targetPath.startsWith(baseDir + path.sep)) {
+        res.status(400).json({ ok: false, error: 'Invalid upload destination.' });
+        return;
+      }
+
+      try {
+        if (!fs.existsSync(baseDir)) {
+          fs.mkdirSync(baseDir, { recursive: true });
+        }
+        fs.writeFileSync(targetPath, bodyBuf);
+        res.json({
+          ok: true,
+          fileName: rawName.slice(0, 180),
+          storedFileName,
+          fileSizeBytes: bodyBuf.length,
+          modelFormat: safeExtMatch[1],
+          modelUrl: `/api/products/local-model/${encodeURIComponent(storedFileName)}`,
+          downloadUrl: `/api/products/local-model/${encodeURIComponent(storedFileName)}?download=1`,
+        });
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to store 3D model on server.',
+        });
+      }
+    }
+  );
+
+  // Stream uploaded local 3D model for WebGL preview or attachment download
+  app.get('/api/products/local-model/:fileName', (req, res) => {
+    const rawParam = String(req.params.fileName || '');
+    if (!/^[a-zA-Z0-9._-]+$/.test(rawParam)) {
+      res.status(400).json({ ok: false, error: 'Invalid model file name.' });
+      return;
+    }
+    const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
+    const targetPath = path.resolve(baseDir, rawParam);
+    if (!targetPath.startsWith(baseDir + path.sep)) {
+      res.status(400).json({ ok: false, error: 'Invalid model path.' });
+      return;
+    }
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).json({ ok: false, error: '3D model file not found.' });
+      return;
+    }
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', `attachment; filename="${rawParam}"`);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(targetPath);
+  });
+
+  // Privacy-safe visitor country lookup for product analytics (never logs or exposes client IP)
+  const geoLookupCache = new Map<string, { countryCode: string; countryName: string; ts: number }>();
+  const isPrivateOrLoopbackIp = (ip: string): boolean => {
+    const clean = ip.replace(/^::ffff:/, '').trim();
+    if (!clean) return true;
+    if (clean === '::1' || clean === 'localhost' || clean.startsWith('127.')) return true;
+    if (clean.startsWith('10.') || clean.startsWith('192.168.') || clean.startsWith('169.254.')) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
+    if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+    return false;
+  };
+  const countryCodeToName = (code: string): string => {
+    try {
+      const display = new Intl.DisplayNames(['en'], { type: 'region' });
+      return display.of(code.toUpperCase()) || code.toUpperCase();
+    } catch {
+      return code.toUpperCase();
+    }
+  };
+
+  app.get('/api/products/visitor-geo', async (req, res) => {
+    // 1. Prefer trusted reverse-proxy country headers (Cloudflare, Cloud Run, App Engine, Vercel)
+    const headerCode = String(
+      req.headers['cf-ipcountry'] ||
+        req.headers['x-appengine-country'] ||
+        req.headers['x-vercel-ip-country'] ||
+        req.headers['x-country-code'] ||
+        ''
+    )
+      .trim()
+      .toUpperCase();
+
+    if (/^[A-Z]{2}$/.test(headerCode) && headerCode !== 'XX' && headerCode !== 'ZZ') {
+      res.json({
+        ok: true,
+        countryCode: headerCode,
+        countryName: countryCodeToName(headerCode),
+      });
+      return;
+    }
+
+    // 2. Fallback to allowlisted public IP geolocation (never accepts user-supplied URLs or private IPs)
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const rawIp = (xff || req.socket.remoteAddress || '').replace(/^::ffff:/, '').trim();
+    const isValidPublicIp =
+      /^(\d{1,3}\.){3}\d{1,3}$/.test(rawIp) || /^[0-9a-fA-F:]{3,39}$/.test(rawIp);
+
+    if (isValidPublicIp && !isPrivateOrLoopbackIp(rawIp)) {
+      const cached = geoLookupCache.get(rawIp);
+      if (cached && Date.now() - cached.ts < 6 * 60 * 60 * 1000) {
+        res.json({
+          ok: true,
+          countryCode: cached.countryCode,
+          countryName: cached.countryName,
+        });
+        return;
+      }
+
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2200);
+        const geoRes = await fetch(`https://ipwho.is/${encodeURIComponent(rawIp)}`, {
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        if (geoRes.ok) {
+          const geoData = (await geoRes.json().catch(() => null)) as {
+            success?: boolean;
+            country_code?: string;
+            country?: string;
+          } | null;
+          if (geoData?.success && geoData.country_code && /^[A-Z]{2}$/i.test(geoData.country_code)) {
+            const code = geoData.country_code.toUpperCase();
+            const name = String(geoData.country || countryCodeToName(code)).slice(0, 80);
+            geoLookupCache.set(rawIp, { countryCode: code, countryName: name, ts: Date.now() });
+            res.json({ ok: true, countryCode: code, countryName: name });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to local/unknown fallback
+      }
+    }
+
+    res.json({
+      ok: true,
+      countryCode: 'UN',
+      countryName: 'Direct / Local',
+    });
+  });
+
+  // Strictly scoped QA test bypass endpoint for verifying post-payment success & download experience
+  const ALLOWED_TEST_BYPASS_EMAIL = 'yosiffathy2012@gmail.com';
+  app.post('/api/paypal/test-bypass-order', (req, res) => {
+    const { productId, productSlug, productName, subtotalUsd, taxAmountUsd, buyerName, buyerEmail } =
+      (req.body || {}) as {
+        productId?: string;
+        productSlug?: string;
+        productName?: string;
+        subtotalUsd?: number;
+        taxAmountUsd?: number;
+        buyerName?: string;
+        buyerEmail?: string;
+      };
+
+    const normalizedEmail = String(buyerEmail || '').trim().toLowerCase();
+    if (normalizedEmail !== ALLOWED_TEST_BYPASS_EMAIL) {
+      res.status(403).json({
+        ok: false,
+        error: 'Test checkout bypass is restricted to the authorized studio test email.',
+      });
+      return;
+    }
+
+    const safeSubtotal = Math.round(Math.max(0, Math.min(100000, Number(subtotalUsd) || 0)) * 100) / 100;
+    const safeTax = Math.round(Math.max(0, Math.min(50000, Number(taxAmountUsd) || 0)) * 100) / 100;
+    const safeTotal = Math.round((safeSubtotal + safeTax) * 100) / 100;
+    const orderId = `TEST-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+    res.json({
+      ok: true,
+      orderId,
+      captureId: `TEST-CAP-${Date.now()}`,
+      productId: String(productId || productSlug || 'asset').slice(0, 80),
+      productSlug: String(productSlug || 'asset').slice(0, 80),
+      productName: String(productName || '3D Product').slice(0, 140),
+      subtotalUsd: safeSubtotal,
+      taxAmountUsd: safeTax,
+      totalUsd: safeTotal,
+      currency: 'USD',
+      buyerName: String(buyerName || 'Yosif (Test Mode)').trim().slice(0, 120) || 'Yosif (Test Mode)',
+      buyerEmail: ALLOWED_TEST_BYPASS_EMAIL,
+      paymentMethod: 'Studio Test Bypass (QA)',
+      paidAtMs: Date.now(),
+    });
+  });
+
+  // CORS-safe Google Drive public file streaming proxy for Three.js 3D preview & direct download
+  app.get('/api/products/drive-proxy/:fileId', async (req, res) => {
+    const fileId = String(req.params.fileId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{10,128}$/.test(fileId)) {
+      res.status(400).json({ ok: false, error: 'Invalid Google Drive file ID.' });
+      return;
+    }
+
+    const wantDownload = req.query.download === '1';
+    const customName =
+      typeof req.query.filename === 'string' && /^[a-zA-Z0-9._ -]{1,120}$/.test(req.query.filename)
+        ? req.query.filename
+        : `${fileId}.glb`;
+
+    const candidateUrls = [
+      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`,
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=t`,
+    ];
+
+    for (const url of candidateUrls) {
+      try {
+        const upstream = await fetch(url, { redirect: 'follow' });
+        if (!upstream.ok) continue;
+        const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+        // Skip HTML interstitial responses
+        if (contentType.includes('text/html')) continue;
+
+        const arrayBuf = await upstream.arrayBuffer();
+        const buf = Buffer.from(arrayBuf);
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Length', String(buf.length));
+        res.setHeader('Cache-Control', 'public, max-age=1800');
+        if (wantDownload) {
+          res.setHeader('Content-Disposition', `attachment; filename="${customName}"`);
+        }
+        res.send(buf);
+        return;
+      } catch {
+        // Try next candidate URL
+      }
+    }
+
+    res.status(502).json({
+      ok: false,
+      error:
+        'Could not stream file from Google Drive. Ensure the Drive file is shared with "Anyone with the link".',
+    });
+  });
+
+  // Dynamic PayPal Order creation for any CRM 3D Product (with exact subtotal + tax)
+  app.post('/api/paypal/create-product-order', async (req, res) => {
+    const {
+      productId,
+      productSlug,
+      productName,
+      subtotalUsd,
+      taxAmountUsd,
+      buyerName,
+      buyerEmail,
+    } = (req.body || {}) as {
+      productId?: string;
+      productSlug?: string;
+      productName?: string;
+      subtotalUsd?: number;
+      taxAmountUsd?: number;
+      buyerName?: string;
+      buyerEmail?: string;
+    };
+
+    const safeSubtotal = Math.round(Math.max(0, Math.min(100000, Number(subtotalUsd) || 0)) * 100) / 100;
+    const safeTax = Math.round(Math.max(0, Math.min(50000, Number(taxAmountUsd) || 0)) * 100) / 100;
+    const safeTotal = Math.round((safeSubtotal + safeTax) * 100) / 100;
+
+    if (!productName || safeTotal <= 0) {
+      res.status(400).json({ ok: false, error: 'Valid product name and positive total amount are required.' });
+      return;
+    }
+
+    const paypalAuth = await getPayPalAuth();
+    if (!paypalAuth) {
+      res.status(500).json({
+        ok: false,
+        error: 'Unable to authenticate with PayPal Live API. Please verify PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET.',
+      });
+      return;
+    }
+
+    try {
+      const cleanName = String(productName).trim().slice(0, 120);
+      const orderRes = await fetch(`${paypalAuth.apiBase}/v2/checkout/orders`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${paypalAuth.accessToken}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation',
+        },
+        body: JSON.stringify({
+          intent: 'CAPTURE',
+          purchase_units: [
+            {
+              reference_id: `PROD-${String(productSlug || productId || '3D').slice(0, 32)}-${Date.now()}`.slice(0, 64),
+              description: `3D Model Delivery: ${cleanName}`.slice(0, 127),
+              amount: {
+                currency_code: 'USD',
+                value: safeTotal.toFixed(2),
+                breakdown: {
+                  item_total: {
+                    currency_code: 'USD',
+                    value: safeSubtotal.toFixed(2),
+                  },
+                  tax_total: {
+                    currency_code: 'USD',
+                    value: safeTax.toFixed(2),
+                  },
+                },
+              },
+              items: [
+                {
+                  name: cleanName,
+                  quantity: '1',
+                  category: 'DIGITAL_GOODS',
+                  unit_amount: {
+                    currency_code: 'USD',
+                    value: safeSubtotal.toFixed(2),
+                  },
+                  tax: {
+                    currency_code: 'USD',
+                    value: safeTax.toFixed(2),
+                  },
+                },
+              ],
+            },
+          ],
+          application_context: {
+            brand_name: '3D Requests Studio',
+            user_action: 'PAY_NOW',
+            shipping_preference: 'NO_SHIPPING',
+          },
+        }),
+      });
+
+      const orderData = (await orderRes.json().catch(() => null)) as {
+        id?: string;
+        status?: string;
+        message?: string;
+        details?: { issue?: string; description?: string }[];
+      } | null;
+
+      if (!orderRes.ok || !orderData?.id) {
+        const detailMsg =
+          orderData?.details?.[0]?.description ||
+          orderData?.message ||
+          `PayPal create-product-order failed (HTTP ${orderRes.status}).`;
+        res.status(orderRes.status || 500).json({ ok: false, error: detailMsg });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        orderId: orderData.id,
+        status: orderData.status || 'CREATED',
+        subtotalUsd: safeSubtotal,
+        taxAmountUsd: safeTax,
+        totalUsd: safeTotal,
+        currency: 'USD',
+        buyerName: typeof buyerName === 'string' ? buyerName.slice(0, 120) : '',
+        buyerEmail: typeof buyerEmail === 'string' ? buyerEmail.slice(0, 160) : '',
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error creating PayPal product order.',
+      });
+    }
+  });
+
+  // Capture dynamic PayPal 3D Product Order
+  app.post('/api/paypal/capture-product-order', async (req, res) => {
+    const { orderId, payerEmail, paymentMethod, subtotalUsd, taxAmountUsd, totalUsd } = (req.body ||
+      {}) as {
+      orderId?: string;
+      payerEmail?: string;
+      paymentMethod?: string;
+      subtotalUsd?: number;
+      taxAmountUsd?: number;
+      totalUsd?: number;
+    };
+
+    if (!orderId || typeof orderId !== 'string' || !PAYPAL_ORDER_ID_RE.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Missing or invalid PayPal orderId.' });
+      return;
+    }
+
+    const paypalAuth = await getPayPalAuth();
+    if (!paypalAuth) {
+      res.status(500).json({
+        ok: false,
+        error: 'Unable to authenticate with PayPal Live API to capture this order.',
+      });
+      return;
+    }
+
+    try {
+      const capRes = await fetch(
+        `${paypalAuth.apiBase}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${paypalAuth.accessToken}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=representation',
+          },
+          body: '{}',
+        }
+      );
+
+      const capData = (await capRes.json().catch(() => null)) as {
+        id?: string;
+        status?: string;
+        message?: string;
+        details?: { issue?: string; description?: string }[];
+        payer?: { email_address?: string };
+        purchase_units?: {
+          payments?: {
+            captures?: { id?: string; status?: string; amount?: { value?: string } }[];
+          };
+        }[];
+      } | null;
+
+      if (!capRes.ok) {
+        res.status(capRes.status || 422).json({
+          ok: false,
+          error:
+            capData?.details?.[0]?.description ||
+            capData?.message ||
+            `PayPal capture failed (HTTP ${capRes.status}).`,
+        });
+        return;
+      }
+
+      const captureObj = capData?.purchase_units?.[0]?.payments?.captures?.[0];
+      const realCaptureId = captureObj?.id || capData?.id || `CAP-${Date.now()}`;
+      const capturedValue = Number(captureObj?.amount?.value);
+
+      res.json({
+        ok: true,
+        orderId,
+        captureId: realCaptureId,
+        status: capData?.status || 'COMPLETED',
+        payerEmail:
+          capData?.payer?.email_address ||
+          (typeof payerEmail === 'string' ? payerEmail.slice(0, 160) : ''),
+        paymentMethod: paymentMethod || 'PayPal Official Checkout',
+        subtotalUsd: Number(subtotalUsd) || 0,
+        taxAmountUsd: Number(taxAmountUsd) || 0,
+        totalUsd: Number.isFinite(capturedValue) ? capturedValue : Number(totalUsd) || 0,
+        currency: 'USD',
+        paidAtMs: Date.now(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error capturing PayPal order.',
+      });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {

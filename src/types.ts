@@ -5,7 +5,9 @@ export type PageType =
   | 'about'
   | 'contact'
   | 'crm'
-  | 'black-friday';
+  | 'black-friday'
+  | 'product'
+  | 'download';
 
 export type BuiltInPortfolioCategory =
   | 'all'
@@ -174,3 +176,120 @@ export interface ValidationResult {
   isValid: boolean;
   errors: Record<string, string>;
 }
+
+export type ModelFormat3D = 'glb' | 'gltf' | 'obj' | 'stl' | 'fbx' | '3mf' | 'zip';
+export type ProductTaxMode = 'percent' | 'fixed';
+export type ProceduralModelPreset = 'mecha-helm' | 'chrono-core' | 'sentinel-bust';
+
+export interface ProductPricingBreakdown {
+  subtotalUsd: number;
+  taxMode: ProductTaxMode;
+  taxValue: number;
+  taxAmountUsd: number;
+  effectiveTaxPercent: number;
+  totalUsd: number;
+}
+
+export interface ProductFileAsset {
+  id: string;
+  label: string;
+  fileName: string;
+  format: ModelFormat3D;
+  fileSizeBytes: number;
+  modelUrl: string;
+  driveFileId: string;
+  driveShareUrl: string;
+  driveDownloadUrl: string;
+  proceduralPreset?: ProceduralModelPreset;
+}
+
+export interface StudioProduct3D {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  thumbnailUrl: string;
+  priceUsd: number;
+  taxMode: ProductTaxMode;
+  taxValue: number;
+  taxAmountUsd: number;
+  totalUsd: number;
+  currency: 'USD';
+  modelFormat: ModelFormat3D;
+  modelFileName: string;
+  modelFileSizeBytes: number;
+  modelUrl: string;
+  driveFileId: string;
+  driveShareUrl: string;
+  driveDownloadUrl: string;
+  files?: ProductFileAsset[];
+  proceduralPreset: ProceduralModelPreset;
+  isPublished: boolean;
+  isStarterDemo?: boolean;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface ProductOrderReceipt {
+  orderId: string;
+  captureId: string;
+  productId: string;
+  productSlug: string;
+  productName: string;
+  thumbnailUrl?: string;
+  subtotalUsd: number;
+  taxAmountUsd: number;
+  totalUsd: number;
+  currency: 'USD';
+  buyerName: string;
+  buyerEmail: string;
+  paymentMethod: string;
+  paidAtMs: number;
+}
+
+export interface ProductViewRecord {
+  id: string;
+  productId: string;
+  productSlug: string;
+  visitorId: string;
+  countryCode: string;
+  countryName: string;
+  createdAtMs: number;
+}
+
+export interface ProductDownloadRecord {
+  id: string;
+  orderId: string;
+  productId: string;
+  productSlug: string;
+  buyerName: string;
+  buyerEmail: string;
+  fileName: string;
+  createdAtMs: number;
+}
+
+export interface ProductBuyerActivity {
+  order: ProductOrderReceipt;
+  downloaded: boolean;
+  downloadCount: number;
+  downloadedFiles: string[];
+  lastDownloadMs?: number;
+}
+
+export interface ProductCountryStat {
+  countryCode: string;
+  countryName: string;
+  visitors: number;
+}
+
+export interface ProductAnalyticsSummary {
+  productSlug: string;
+  uniqueVisitors: number;
+  countries: ProductCountryStat[];
+  paidOrdersCount: number;
+  downloadedOrdersCount: number;
+  totalDownloadsCount: number;
+  buyers: ProductBuyerActivity[];
+}
+
+

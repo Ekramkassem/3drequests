@@ -1,0 +1,925 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Box,
+  Check,
+  Layers,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { PageType, ProductOrderReceipt, StudioProduct3D } from '../../types.ts';
+import { Interactive3DModelViewer } from '../product/Interactive3DModelViewer.tsx';
+import {
+  calculateProductPricing,
+  formatFileSize,
+  isSecretTestBypassEmail,
+  resolveFileAssetPreviewUrl,
+  resolveProductFiles,
+} from '../../utils/productDeliveryMath.ts';
+import {
+  fetchStudioProductBySlug,
+  recordProductOrderReceipt,
+  recordProductPageView,
+} from '../../utils/productDeliveryStore.ts';
+import { soundFX } from '../../utils/soundFX.ts';
+
+interface ProductShowcasePageProps {
+  productSlug: string;
+  onNavigate: (page: PageType) => void;
+  onPaymentSuccess: (slug: string, orderId: string) => void;
+}
+
+interface PayPalButtonsInstance {
+  isEligible?: () => boolean;
+  render: (container: HTMLElement | string) => Promise<void>;
+  close?: () => Promise<void>;
+}
+
+interface PayPalWindow extends Window {
+  paypal?: {
+    FUNDING?: {
+      PAYPAL: string;
+      CARD: string;
+    };
+    Buttons: (options: Record<string, unknown>) => PayPalButtonsInstance;
+  };
+}
+
+function formatUsd(val: number): string {
+  return val.toFixed(2);
+}
+
+export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
+  productSlug,
+  onNavigate,
+  onPaymentSuccess,
+}) => {
+  const [product, setProduct] = useState<StudioProduct3D | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [notFound, setNotFound] = useState<boolean>(false);
+
+  // Multi-file version selector state
+  const [activeVersionId, setActiveVersionId] = useState<string>('');
+  const [showVersionModal, setShowVersionModal] = useState<boolean>(false);
+
+  // Buyer details for delivery receipt
+  const [buyerName, setBuyerName] = useState<string>('');
+  const [buyerEmail, setBuyerEmail] = useState<string>('');
+  const [validationError, setValidationError] = useState<string>('');
+
+  // PayPal SDK state
+  const [paypalSdkReady, setPaypalSdkReady] = useState<boolean>(false);
+  const [paypalSdkError, setPaypalSdkError] = useState<string>('');
+  const [checkoutError, setCheckoutError] = useState<string>('');
+  const [isCapturing, setIsCapturing] = useState<boolean>(false);
+  const paypalContainerRef = useRef<HTMLDivElement>(null);
+  const cardContainerRef = useRef<HTMLDivElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const latestOrderIdRef = useRef<string>('');
+  const trackedSlugRef = useRef<string>('');
+
+  // Load product from Firestore (or starter showcase catalog)
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    setNotFound(false);
+    setShowVersionModal(false);
+
+    fetchStudioProductBySlug(productSlug).then((loaded) => {
+      if (!active) return;
+      if (loaded) {
+        setProduct(loaded);
+        setNotFound(false);
+        const resolvedFiles = resolveProductFiles(loaded);
+        setActiveVersionId(resolvedFiles[0]?.id || '');
+        if (resolvedFiles.length > 1) {
+          setShowVersionModal(true);
+        }
+        if (trackedSlugRef.current !== loaded.slug) {
+          trackedSlugRef.current = loaded.slug;
+          recordProductPageView(loaded.id, loaded.slug).catch(() => {});
+        }
+      } else {
+        setProduct(null);
+        setNotFound(true);
+      }
+      setIsLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [productSlug]);
+
+  // Load official Live PayPal JS SDK from server config
+  useEffect(() => {
+    let mounted = true;
+    const win = window as PayPalWindow;
+
+    fetch('/api/paypal/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg: { clientId?: string } | null) => {
+        if (!mounted) return;
+        const clientId = cfg?.clientId?.trim();
+        if (!clientId) {
+          setPaypalSdkError('PayPal Live Client ID is not configured yet.');
+          return;
+        }
+
+        const expectedSrc = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(
+          clientId
+        )}&currency=USD&intent=capture&enable-funding=card`;
+
+        const existingScript = document.querySelector(
+          'script[data-studio-paypal-sdk="true"], script#paypal-official-js-sdk'
+        ) as HTMLScriptElement | null;
+
+        if (existingScript) {
+          if (existingScript.src === expectedSrc) {
+            if (win.paypal?.Buttons) {
+              setPaypalSdkReady(true);
+              return;
+            }
+            existingScript.addEventListener('load', () => {
+              if (mounted && win.paypal?.Buttons) setPaypalSdkReady(true);
+            });
+            return;
+          }
+          // Replace mismatched SDK script (e.g. missing card funding or prior client-id)
+          existingScript.remove();
+          delete win.paypal;
+          setPaypalSdkReady(false);
+        } else if (win.paypal?.Buttons) {
+          setPaypalSdkReady(true);
+          return;
+        }
+
+        const script = document.createElement('script');
+        script.src = expectedSrc;
+        script.async = true;
+        script.dataset.studioPaypalSdk = 'true';
+        script.onload = () => {
+          if (mounted && win.paypal?.Buttons) {
+            setPaypalSdkReady(true);
+          }
+        };
+        script.onerror = () => {
+          if (mounted) {
+            setPaypalSdkError('Could not load PayPal Checkout SDK. Please refresh or check network.');
+          }
+        };
+        document.body.appendChild(script);
+      })
+      .catch(() => {
+        if (mounted) setPaypalSdkError('Could not fetch PayPal configuration.');
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const pricing = useMemo(() => {
+    if (!product) return null;
+    return calculateProductPricing(product.priceUsd, product.taxMode, product.taxValue);
+  }, [product]);
+
+  const files = useMemo(() => (product ? resolveProductFiles(product) : []), [product]);
+
+  const activeFile = useMemo(() => {
+    if (!files.length) return null;
+    return files.find((f) => f.id === activeVersionId) || files[0];
+  }, [files, activeVersionId]);
+
+  const previewUrl = useMemo(() => {
+    return activeFile ? resolveFileAssetPreviewUrl(activeFile) : null;
+  }, [activeFile]);
+
+  const isSecretQaEmail = useMemo(() => isSecretTestBypassEmail(buyerEmail), [buyerEmail]);
+
+  // Keep latest buyer & product values accessible to PayPal SDK callbacks without re-mounting buttons
+  const checkoutContextRef = useRef({
+    product,
+    pricing,
+    buyerName,
+    buyerEmail,
+    onPaymentSuccess,
+  });
+  checkoutContextRef.current = {
+    product,
+    pricing,
+    buyerName,
+    buyerEmail,
+    onPaymentSuccess,
+  };
+
+  // Mount official PayPal JS SDK Buttons (standalone dark-compatible buttons, unclipped so Card expands inline smoothly)
+  useEffect(() => {
+    const win = window as PayPalWindow;
+    const paypalContainer = paypalContainerRef.current;
+    const cardContainer = cardContainerRef.current;
+    if (!paypalSdkReady || !win.paypal?.Buttons || !paypalContainer || !product || !pricing) {
+      return;
+    }
+
+    if (pricing.totalUsd <= 0) {
+      paypalContainer.innerHTML = '';
+      if (cardContainer) cardContainer.innerHTML = '';
+      return;
+    }
+
+    paypalContainer.innerHTML = '';
+    if (cardContainer) cardContainer.innerHTML = '';
+
+    const sharedCallbacks = {
+      onClick: (_data: unknown, actions: { resolve: () => unknown; reject: () => unknown }) => {
+        const ctx = checkoutContextRef.current;
+        const cleanName = ctx.buyerName.trim();
+        const cleanEmail = ctx.buyerEmail.trim();
+        if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          setValidationError(
+            'Please enter a valid email address so we can deliver your 3D files and receipt.'
+          );
+          emailInputRef.current?.focus();
+          emailInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return actions.reject();
+        }
+        if (cleanName && cleanName.length < 2) {
+          setValidationError('Please enter your full name or leave blank to use your PayPal name.');
+          return actions.reject();
+        }
+        setValidationError('');
+        setCheckoutError('');
+        return actions.resolve();
+      },
+      createOrder: async () => {
+        const ctx = checkoutContextRef.current;
+        if (!ctx.product || !ctx.pricing) {
+          throw new Error('Product data is unavailable.');
+        }
+        setCheckoutError('');
+        const res = await fetch('/api/paypal/create-product-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productId: ctx.product.id,
+            productSlug: ctx.product.slug,
+            productName: ctx.product.name,
+            subtotalUsd: ctx.pricing.subtotalUsd,
+            taxAmountUsd: ctx.pricing.taxAmountUsd,
+            buyerName: ctx.buyerName.trim(),
+            buyerEmail: ctx.buyerEmail.trim(),
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          orderId?: string;
+          error?: string;
+        } | null;
+
+        if (!res.ok || !data?.ok || !data?.orderId) {
+          const errMsg = data?.error || 'Could not initialize PayPal order.';
+          setCheckoutError(errMsg);
+          throw new Error(errMsg);
+        }
+
+        latestOrderIdRef.current = data.orderId;
+        return data.orderId;
+      },
+      onApprove: async (data: { orderID?: string; paymentSource?: string }) => {
+        const ctx = checkoutContextRef.current;
+        if (!ctx.product || !ctx.pricing) return;
+
+        const approvedOrderId = data.orderID || latestOrderIdRef.current;
+        setIsCapturing(true);
+        setCheckoutError('');
+
+        try {
+          const capRes = await fetch('/api/paypal/capture-product-order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderId: approvedOrderId,
+              payerEmail: ctx.buyerEmail.trim(),
+              paymentMethod:
+                data.paymentSource === 'card'
+                  ? 'PayPal Debit / Credit Card'
+                  : 'PayPal Official Checkout',
+              subtotalUsd: ctx.pricing.subtotalUsd,
+              taxAmountUsd: ctx.pricing.taxAmountUsd,
+              totalUsd: ctx.pricing.totalUsd,
+            }),
+          });
+          const capData = (await capRes.json().catch(() => null)) as {
+            ok?: boolean;
+            orderId?: string;
+            captureId?: string;
+            payerEmail?: string;
+            totalUsd?: number;
+            paidAtMs?: number;
+            error?: string;
+          } | null;
+
+          if (!capRes.ok || !capData?.ok) {
+            throw new Error(capData?.error || 'PayPal capture failed.');
+          }
+
+          const finalOrderId = capData.orderId || approvedOrderId;
+          const receipt: ProductOrderReceipt = {
+            orderId: finalOrderId,
+            captureId: capData.captureId || finalOrderId,
+            productId: ctx.product.id,
+            productSlug: ctx.product.slug,
+            productName: ctx.product.name,
+            thumbnailUrl: ctx.product.thumbnailUrl,
+            subtotalUsd: ctx.pricing.subtotalUsd,
+            taxAmountUsd: ctx.pricing.taxAmountUsd,
+            totalUsd: capData.totalUsd ?? ctx.pricing.totalUsd,
+            currency: 'USD',
+            buyerName: ctx.buyerName.trim() || 'Verified Buyer',
+            buyerEmail: capData.payerEmail || ctx.buyerEmail.trim() || 'client@3drequests.com',
+            paymentMethod:
+              data.paymentSource === 'card'
+                ? 'PayPal Debit / Credit Card'
+                : 'PayPal Official Checkout',
+            paidAtMs: capData.paidAtMs || Date.now(),
+          };
+
+          await recordProductOrderReceipt(receipt);
+          ctx.onPaymentSuccess(ctx.product.slug, finalOrderId);
+        } catch (err) {
+          setCheckoutError(
+            err instanceof Error ? err.message : 'Payment could not be completed. Please retry.'
+          );
+        } finally {
+          setIsCapturing(false);
+        }
+      },
+      onError: (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err || '');
+        setCheckoutError(msg || 'PayPal checkout encountered an error. Please try again.');
+      },
+    };
+
+    const instances: PayPalButtonsInstance[] = [];
+
+    try {
+      const paypalFunding = win.paypal.FUNDING?.PAYPAL;
+      const cardFunding = win.paypal.FUNDING?.CARD;
+
+      const primaryBtn = win.paypal.Buttons({
+        ...(paypalFunding ? { fundingSource: paypalFunding } : {}),
+        style: {
+          color: 'black',
+          shape: 'rect',
+          label: 'pay',
+          height: 44,
+          tagline: false,
+        },
+        ...sharedCallbacks,
+      });
+
+      if (primaryBtn && (!primaryBtn.isEligible || primaryBtn.isEligible())) {
+        instances.push(primaryBtn);
+        primaryBtn.render(paypalContainer).catch(() => {});
+      }
+
+      if (cardFunding && cardContainer) {
+        const cardBtn = win.paypal.Buttons({
+          fundingSource: cardFunding,
+          style: {
+            color: 'black',
+            shape: 'rect',
+            height: 44,
+          },
+          ...sharedCallbacks,
+        });
+        if (cardBtn && (!cardBtn.isEligible || cardBtn.isEligible())) {
+          instances.push(cardBtn);
+          cardBtn.render(cardContainer).catch(() => {});
+        }
+      }
+    } catch {
+      // Handled via error state
+    }
+
+    return () => {
+      instances.forEach((inst) => {
+        if (inst?.close) {
+          inst.close().catch(() => {});
+        }
+      });
+    };
+  }, [paypalSdkReady, product?.id, pricing?.totalUsd]);
+
+  const handleSelectVersion = (versionId: string) => {
+    setActiveVersionId(versionId);
+    setShowVersionModal(false);
+  };
+
+  const handleSecretTestBypass = async () => {
+    if (!product || !pricing || !isSecretTestBypassEmail(buyerEmail) || isCapturing) return;
+    setValidationError('');
+    setCheckoutError('');
+    setIsCapturing(true);
+    soundFX.playSelect();
+
+    try {
+      const res = await fetch('/api/paypal/test-bypass-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: product.id,
+          productSlug: product.slug,
+          productName: product.name,
+          subtotalUsd: pricing.subtotalUsd,
+          taxAmountUsd: pricing.taxAmountUsd,
+          totalUsd: pricing.totalUsd,
+          buyerName: buyerName.trim() || 'Studio QA Test',
+          buyerEmail: buyerEmail.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        orderId?: string;
+        captureId?: string;
+        payerEmail?: string;
+        totalUsd?: number;
+        paidAtMs?: number;
+        paymentMethod?: string;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok || !data.orderId) {
+        throw new Error(data?.error || 'Could not initialize test order.');
+      }
+
+      const receipt: ProductOrderReceipt = {
+        orderId: data.orderId,
+        captureId: data.captureId || data.orderId,
+        productId: product.id,
+        productSlug: product.slug,
+        productName: product.name,
+        thumbnailUrl: product.thumbnailUrl,
+        subtotalUsd: pricing.subtotalUsd,
+        taxAmountUsd: pricing.taxAmountUsd,
+        totalUsd: data.totalUsd ?? pricing.totalUsd,
+        currency: 'USD',
+        buyerName: buyerName.trim() || 'Studio QA Test',
+        buyerEmail: data.payerEmail || buyerEmail.trim(),
+        paymentMethod: data.paymentMethod || 'PayPal Official Checkout (QA Test)',
+        paidAtMs: data.paidAtMs || Date.now(),
+      };
+
+      await recordProductOrderReceipt(receipt);
+      onPaymentSuccess(product.slug, receipt.orderId);
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Test payment simulation failed.'
+      );
+    } finally {
+      setIsCapturing(false);
+    }
+  };
+
+  const handleFreeUnlock = async () => {
+    if (!product || !pricing) return;
+    const cleanEmail = buyerEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setValidationError('Please enter a valid email address so we can deliver your 3D files.');
+      emailInputRef.current?.focus();
+      return;
+    }
+    setValidationError('');
+    soundFX.playSelect();
+    const orderId = `FREE-${Date.now()}`;
+    const receipt: ProductOrderReceipt = {
+      orderId,
+      captureId: `FREE-RELEASE-${Date.now()}`,
+      productId: product.id,
+      productSlug: product.slug,
+      productName: product.name,
+      thumbnailUrl: product.thumbnailUrl,
+      subtotalUsd: 0,
+      taxAmountUsd: 0,
+      totalUsd: 0,
+      currency: 'USD',
+      buyerName: buyerName.trim() || 'Studio Client',
+      buyerEmail: cleanEmail,
+      paymentMethod: 'Complimentary Studio Delivery',
+      paidAtMs: Date.now(),
+    };
+    await recordProductOrderReceipt(receipt);
+    onPaymentSuccess(product.slug, orderId);
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#08080a] pt-24 flex flex-col items-center justify-center gap-3 px-6">
+        <div className="w-9 h-9 rounded-full border-2 border-white/15 border-t-[#fe1e34] animate-spin" />
+        <p className="text-xs font-mono text-[#9e9b9b]">Loading 3D Product Showcase...</p>
+      </div>
+    );
+  }
+
+  if (notFound || !product || !pricing) {
+    return (
+      <div className="min-h-screen bg-[#08080a] pt-28 pb-20 px-6 flex items-center justify-center">
+        <div className="max-w-md w-full rounded-[18px] bg-[#111115] border border-white/12 p-7 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-[#fe1e34]/15 border border-[#fe1e34]/40 flex items-center justify-center mx-auto">
+            <Box className="w-6 h-6 text-[#fe1e34]" />
+          </div>
+          <h1 className="font-display text-2xl font-bold text-[#fcfcfc]">
+            3D Product Link Not Found
+          </h1>
+          <p className="text-sm text-[#9e9b9b] leading-relaxed">
+            The requested product slug <span className="font-mono text-[#fcfcfc]">{productSlug}</span> is not published or has been moved.
+          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[10px] bg-[#fe1e34] hover:bg-[#e1192d] text-white text-sm font-semibold transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Return to Studio</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const totalBundleSizeBytes = files.reduce((sum, f) => sum + (f.fileSizeBytes || 0), 0);
+  const includedFormatsLabel = Array.from(
+    new Set(files.map((f) => `.${f.format.toUpperCase()}`))
+  ).join(', ');
+
+  return (
+    <div
+      data-testid="product-showcase-page"
+      className="min-h-[calc(100vh-45px)] bg-[#08080a] text-[#fcfcfc] pt-[74px]"
+    >
+      {/* Full-Bleed Split Exhibition Stage: Unobstructed 3D Viewport (Left) + Checkout Panel (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_410px] xl:grid-cols-[minmax(0,1fr)_430px] min-h-[calc(100vh-119px)]">
+        {/* LEFT: Large Unobstructed Interactive 3D Viewport */}
+        <section className="relative h-[500px] sm:h-[560px] lg:h-[calc(100vh-119px)] lg:sticky lg:top-[74px] border-b lg:border-b-0 lg:border-r border-white/10 overflow-hidden">
+          <Interactive3DModelViewer
+            modelUrl={previewUrl}
+            modelFormat={activeFile?.format || product.modelFormat}
+            proceduralPreset={activeFile?.proceduralPreset || product.proceduralPreset}
+            productName={product.name}
+            versions={files}
+            activeVersionId={activeFile?.id}
+            onSelectVersion={handleSelectVersion}
+          />
+        </section>
+
+        {/* RIGHT: Product Details, Tax Breakdown & Official PayPal Checkout */}
+        <aside className="bg-[#0e0e12] p-5 flex flex-col justify-center gap-3.5 min-h-[calc(100vh-119px)]">
+          <div className="space-y-3.5">
+            {/* Clean Unboxed Metadata Header */}
+            <div className="flex items-center justify-between gap-3 text-xs text-[#9b98a6]">
+              <div className="flex items-center gap-2">
+                <span className="font-mono uppercase text-[#fe1e34] font-semibold">
+                  {(activeFile?.format || product.modelFormat).toUpperCase()}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">
+                  {formatFileSize(activeFile?.fileSizeBytes || product.modelFileSizeBytes)}
+                </span>
+                {files.length > 1 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-[#22d3ee]">{files.length} Files</span>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('portfolio')}
+                className="inline-flex items-center gap-1 text-xs text-[#b5b2c2] hover:text-white transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Studio</span>
+              </button>
+            </div>
+
+            {/* Product Thumbnail (when uploaded) + Title & Description */}
+            <div className="flex items-start gap-4">
+              {product.thumbnailUrl && (
+                <div className="w-20 h-20 rounded-[12px] overflow-hidden border border-white/15 bg-[#16161c] shrink-0">
+                  <img
+                    src={product.thumbnailUrl}
+                    alt={product.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              )}
+              <div className="space-y-1.5 min-w-0">
+                <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#fcfcfc] leading-tight">
+                  {product.name}
+                </h1>
+                <p className="text-sm text-[#b2afc0] leading-relaxed">
+                  {product.description ||
+                    'Interactive 3D studio delivery asset with full commercial rights and immediate download access.'}
+                </p>
+              </div>
+            </div>
+
+            {/* Pricing & Tax Breakdown Card */}
+            <div className="rounded-[14px] bg-[#15151c] border border-white/10 p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-[#c7c4d4]">
+                <span>3D Asset Price</span>
+                <span className="font-mono tabular-nums text-[#fcfcfc]">
+                  ${formatUsd(pricing.subtotalUsd)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-[#c7c4d4]">
+                <span>
+                  {pricing.taxMode === 'percent'
+                    ? `Taxes & Fees (${pricing.effectiveTaxPercent}%)`
+                    : 'Taxes & Fees'}
+                </span>
+                <span className="font-mono tabular-nums text-[#fcfcfc]">
+                  ${formatUsd(pricing.taxAmountUsd)}
+                </span>
+              </div>
+
+              <div className="h-px bg-white/10 my-1" />
+
+              <div className="flex items-baseline justify-between pt-0.5">
+                <span className="text-xs font-mono uppercase tracking-wider text-[#9b98a6]">
+                  Total Due
+                </span>
+                <div className="flex items-baseline gap-1.5">
+                  <span
+                    data-testid="product-total-usd"
+                    className="font-display text-3xl font-extrabold tabular-nums text-[#fcfcfc]"
+                  >
+                    ${formatUsd(pricing.totalUsd)}
+                  </span>
+                  <span className="text-xs font-mono text-[#9b98a6]">USD</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Buyer Delivery & Receipt Details */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="buyer-name-input"
+                  className="block text-xs font-medium text-[#c7c4d4]"
+                >
+                  Your Name (for license receipt)
+                </label>
+                <input
+                  id="buyer-name-input"
+                  type="text"
+                  value={buyerName}
+                  onChange={(e) => {
+                    setBuyerName(e.target.value);
+                    if (validationError) setValidationError('');
+                  }}
+                  placeholder="Alex Morgan"
+                  className="w-full h-10 px-3.5 rounded-[10px] bg-[#14141a] border border-white/15 focus:border-[#fe1e34] text-sm text-[#fcfcfc] placeholder:text-[#6e6b7c] focus:outline-none transition-colors"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="buyer-email-input"
+                  className="block text-xs font-medium text-[#c7c4d4]"
+                >
+                  Email Address <span className="text-[#fe1e34]">*</span> (for file delivery)
+                </label>
+                <input
+                  ref={emailInputRef}
+                  id="buyer-email-input"
+                  type="email"
+                  required
+                  aria-required="true"
+                  value={buyerEmail}
+                  onChange={(e) => {
+                    setBuyerEmail(e.target.value);
+                    if (validationError) setValidationError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && isSecretQaEmail) {
+                      e.preventDefault();
+                      handleSecretTestBypass();
+                    }
+                  }}
+                  placeholder="you@studio.com"
+                  className={`w-full h-10 px-3.5 rounded-[10px] bg-[#14141a] border text-sm text-[#fcfcfc] placeholder:text-[#6e6b7c] focus:outline-none transition-colors ${
+                    validationError &&
+                    (!buyerEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail.trim()))
+                      ? 'border-[#fe1e34]'
+                      : 'border-white/15 focus:border-[#fe1e34]'
+                  }`}
+                />
+              </div>
+            </div>
+
+            {validationError && (
+              <div className="flex items-start gap-2 rounded-[10px] bg-[#fe1e34]/12 border border-[#fe1e34]/45 px-3 py-2 text-xs text-[#ff8a96]">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{validationError}</span>
+              </div>
+            )}
+
+            {checkoutError && (
+              <div className="flex items-start gap-2 rounded-[10px] bg-[#fe1e34]/12 border border-[#fe1e34]/45 px-3 py-2 text-xs text-[#ff8a96]">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
+
+            {/* Official PayPal Checkout Area */}
+            <div className="space-y-3 pt-1">
+              {pricing.totalUsd <= 0 ? (
+                <button
+                  type="button"
+                  onClick={handleFreeUnlock}
+                  className="w-full h-12 rounded-[10px] bg-[#fe1e34] hover:bg-[#e1192d] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Unlock Free Download</span>
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="rounded-[12px] bg-[#121218] border border-white/10 p-2.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    {isCapturing && (
+                      <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-mono text-[#22d3ee]">
+                        <div className="w-4 h-4 rounded-full border-2 border-[#22d3ee]/30 border-t-[#22d3ee] animate-spin" />
+                        <span>Verifying PayPal payment & preparing download...</span>
+                      </div>
+                    )}
+
+                    {!paypalSdkReady && !paypalSdkError && (
+                      <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-mono text-[#9b98a6]">
+                        <div className="w-4 h-4 rounded-full border-2 border-white/15 border-t-[#ffc439] animate-spin" />
+                        <span>Loading PayPal Checkout...</span>
+                      </div>
+                    )}
+
+                    {paypalSdkError && (
+                      <p className="text-xs text-amber-300 text-center py-2">{paypalSdkError}</p>
+                    )}
+
+                    <div
+                      className={`space-y-2.5 ${isCapturing ? 'opacity-40 pointer-events-none' : ''}`}
+                    >
+                      <div
+                        ref={paypalContainerRef}
+                        data-testid="paypal-product-buttons"
+                        className="min-h-[44px] w-full rounded-[4px] ring-1 ring-[#fe1e34]/50 hover:ring-[#fe1e34]/85 transition-all"
+                      />
+                      <div
+                        ref={cardContainerRef}
+                        data-testid="paypal-card-button"
+                        className="min-h-[44px] w-full rounded-[4px]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Secret QA Test Bypass — rendered ONLY when email matches yosiffathy2012@gmail.com */}
+                  {isSecretQaEmail && (
+                    <button
+                      type="button"
+                      data-testid="secret-test-bypass-btn"
+                      disabled={isCapturing}
+                      onClick={handleSecretTestBypass}
+                      className="w-full h-9 px-3 rounded-[8px] bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-400/35 text-[11px] font-mono text-emerald-300 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Simulate Payment Success → Download Vault (QA)</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Clear Security & Instant Delivery Assurance */}
+              <div className="flex flex-col gap-1.5 pt-0.5 text-xs text-[#9b98a6]">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Encrypted PayPal & Debit/Credit Card Checkout</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#22d3ee] shrink-0" />
+                  <span>Instant redirect to Google Drive & Direct Download upon payment</span>
+                </div>
+                {files.length > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-[#fe1e34] shrink-0" />
+                    <span className="truncate font-mono text-[11px] text-[#c7c4d4]">
+                      Includes {files.length} files ({includedFormatsLabel}
+                      {totalBundleSizeBytes > 0 ? ` · ${formatFileSize(totalBundleSizeBytes)}` : ''})
+                    </span>
+                  </div>
+                ) : (
+                  product.modelFileName && (
+                    <div className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[#fe1e34] shrink-0" />
+                      <span className="truncate font-mono text-[11px] text-[#c7c4d4]">
+                        Includes: {product.modelFileName}
+                      </span>
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* Multi-File Version Chooser Popup on Initial Arrival */}
+      {showVersionModal && files.length > 1 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="version-chooser-title"
+          data-testid="version-chooser-modal"
+          className="fixed inset-0 z-[110] bg-black/75 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-lg rounded-[18px] bg-[#111116] border border-white/15 shadow-[0_28px_80px_rgba(0,0,0,0.8)] p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#22d3ee]">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{files.length} 3D Versions Available</span>
+                </div>
+                <h2
+                  id="version-chooser-title"
+                  className="font-display text-xl font-bold text-[#fcfcfc]"
+                >
+                  Choose a Version to Inspect
+                </h2>
+                <p className="text-xs text-[#a9a6b8] leading-relaxed">
+                  Select which file you want to preview in 3D first. You can switch between all versions anytime using the tabs in the 3D viewer.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close version selector"
+                onClick={() => setShowVersionModal(false)}
+                className="p-1.5 rounded-[8px] text-[#9e9b9b] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
+              {files.map((file, idx) => {
+                const isSelected = activeFile?.id === file.id;
+                return (
+                  <button
+                    key={file.id}
+                    type="button"
+                    onClick={() => {
+                      soundFX.playSelect();
+                      handleSelectVersion(file.id);
+                    }}
+                    className={`w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-[12px] border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#fe1e34]/12 border-[#fe1e34] text-white'
+                        : 'bg-[#17171f] border-white/10 hover:border-white/30 text-[#e4e2ec]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 h-8 rounded-[9px] bg-[#0c0c11] border border-white/12 flex items-center justify-center text-xs font-mono font-semibold text-[#fe1e34] shrink-0">
+                        0{idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#fcfcfc] truncate">
+                          {file.label}
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] font-mono text-[#9b98a6] mt-0.5">
+                          <span className="uppercase text-[#22d3ee]">.{file.format}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{file.fileName}</span>
+                          {file.fileSizeBytes > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{formatFileSize(file.fileSizeBytes)}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <ArrowRight className="w-4 h-4 text-[#9b98a6] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

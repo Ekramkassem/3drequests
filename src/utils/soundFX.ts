@@ -308,6 +308,29 @@ class SoundFXEngine {
   }
 
   /**
+   * Warm, pleasant harmonic marimba/bell chord for post-payment celebration & download unlock.
+   */
+  public playPaymentCelebration() {
+    if (this.isMuted) return;
+    // Cmaj9 ascending arpeggio + gentle shimmering octave tail
+    const chord = [
+      { freq: 523.25, delay: 0.0, dur: 0.34, gain: 0.065, type: 'sine' as OscillatorType },
+      { freq: 659.25, delay: 0.09, dur: 0.36, gain: 0.06, type: 'triangle' as OscillatorType },
+      { freq: 783.99, delay: 0.18, dur: 0.42, gain: 0.06, type: 'sine' as OscillatorType },
+      { freq: 987.77, delay: 0.27, dur: 0.48, gain: 0.052, type: 'triangle' as OscillatorType },
+      { freq: 1174.66, delay: 0.36, dur: 0.56, gain: 0.048, type: 'sine' as OscillatorType },
+      { freq: 1046.5, delay: 0.46, dur: 0.72, gain: 0.062, type: 'sine' as OscillatorType },
+    ];
+    chord.forEach((note) => {
+      this.triggerPulse(note.freq, note.dur, note.gain, note.delay, {
+        type: note.type,
+        cutoff: 5800,
+        attack: 0.018,
+      });
+    });
+  }
+
+  /**
    * Starts a continuous, rhythmic high-speed spin + digital decoding telemetry stream.
    * Safe against browser autoplay locks: only emits pulses while AudioContext is actively running,
    * preventing queued sound bursts on later clicks.

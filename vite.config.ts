@@ -7,9 +7,29 @@ export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
+      dedupe: ['react', 'react-dom', 'three'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'framer-motion',
+        'lucide-react',
+        'three',
+        'three/addons/controls/OrbitControls.js',
+        'three/addons/environments/RoomEnvironment.js',
+        'three/addons/loaders/GLTFLoader.js',
+        'three/addons/loaders/OBJLoader.js',
+        'three/addons/loaders/STLLoader.js',
+        'three/addons/loaders/FBXLoader.js',
+        'three/addons/loaders/3MFLoader.js',
+        'three/addons/libs/fflate.module.js',
+        'three/addons/exporters/GLTFExporter.js',
+      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

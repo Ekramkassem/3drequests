@@ -36,6 +36,16 @@ const BlackFridayCharactersPage = lazy(() =>
     default: m.BlackFridayCharactersPage,
   }))
 );
+const ProductShowcasePage = lazy(() =>
+  import('./components/pages/ProductShowcasePage.tsx').then((m) => ({
+    default: m.ProductShowcasePage,
+  }))
+);
+const ProductDownloadPage = lazy(() =>
+  import('./components/pages/ProductDownloadPage.tsx').then((m) => ({
+    default: m.ProductDownloadPage,
+  }))
+);
 const ProjectDetailModal = lazy(() =>
   import('./components/ProjectDetailModal.tsx').then((m) => ({ default: m.ProjectDetailModal }))
 );
@@ -52,25 +62,46 @@ const StudioRouteFallback: React.FC = () => (
   </div>
 );
 
-function resolvePageFromHash(raw: string): PageType | null {
-  const cleaned = raw.replace(/^[#/]+/, '').split('?')[0].replace(/\/+$/, '').toLowerCase();
-  if (cleaned === 'cms' || cleaned === 'admin') return 'crm';
-  if (cleaned === 'blackfriday' || cleaned === 'bf' || cleaned === 'bf60') return 'black-friday';
+interface ParsedRoute {
+  page: PageType;
+  productSlug?: string;
+  orderId?: string | null;
+}
+
+function parseRouteFromRaw(raw: string): ParsedRoute | null {
+  const [pathPart, queryPart = ''] = raw.replace(/^[#/]+/, '').split('?');
+  const cleaned = pathPart.replace(/\/+$/, '');
+  const lower = cleaned.toLowerCase();
+
+  if (lower.startsWith('product/')) {
+    const slug = decodeURIComponent(cleaned.slice('product/'.length).trim());
+    if (slug) return { page: 'product', productSlug: slug };
+  }
+  if (lower.startsWith('download/')) {
+    const slug = decodeURIComponent(cleaned.slice('download/'.length).trim());
+    const params = new URLSearchParams(queryPart);
+    if (slug) return { page: 'download', productSlug: slug, orderId: params.get('order') };
+  }
+
+  if (lower === 'cms' || lower === 'admin') return { page: 'crm' };
+  if (lower === 'blackfriday' || lower === 'bf' || lower === 'bf60') return { page: 'black-friday' };
   if (
-    ['home', 'services', 'portfolio', 'about', 'contact', 'crm', 'black-friday'].includes(cleaned)
+    ['home', 'services', 'portfolio', 'about', 'contact', 'crm', 'black-friday'].includes(lower)
   ) {
-    return cleaned as PageType;
+    return { page: lower as PageType };
   }
   return null;
 }
 
-function resolveInitialPage(): PageType {
-  if (typeof window === 'undefined') return 'home';
-  return (
-    resolvePageFromHash(window.location.hash) ||
-    resolvePageFromHash(window.location.pathname) ||
-    'home'
+function resolveInitialRoute(): ParsedRoute {
+  if (typeof window === 'undefined') return { page: 'home' };
+  const fromHash = parseRouteFromRaw(window.location.hash);
+  if (fromHash) return fromHash;
+  const fromPath = parseRouteFromRaw(
+    `${window.location.pathname}${window.location.search || ''}`
   );
+  if (fromPath) return fromPath;
+  return { page: 'home' };
 }
 
 function resolveSectorFromHash(raw: string): PortfolioCategory | null {
@@ -91,7 +122,14 @@ function shouldSkipSplash(): boolean {
 
 function StudioAppShell() {
   const { publishedProjects } = usePortfolioCms();
-  const [currentPage, setCurrentPage] = useState<PageType>(resolveInitialPage);
+  const initialRoute = resolveInitialRoute();
+  const [currentPage, setCurrentPage] = useState<PageType>(initialRoute.page);
+  const [activeProductSlug, setActiveProductSlug] = useState<string>(
+    initialRoute.productSlug || 'chrono-mecha-helm'
+  );
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(
+    initialRoute.orderId || null
+  );
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [isBriefingOpen, setIsBriefingOpen] = useState<boolean>(false);
   const [briefingType, setBriefingType] = useState<string | undefined>(undefined);
@@ -99,8 +137,10 @@ function StudioAppShell() {
   const [showSplash, setShowSplash] = useState<boolean>(
     () =>
       !shouldSkipSplash() &&
-      resolveInitialPage() !== 'portfolio' &&
-      resolveInitialPage() !== 'black-friday'
+      initialRoute.page !== 'portfolio' &&
+      initialRoute.page !== 'black-friday' &&
+      initialRoute.page !== 'product' &&
+      initialRoute.page !== 'download'
   );
   const [is3dReady, setIs3dReady] = useState<boolean>(false);
   const [portfolioTargetSector, setPortfolioTargetSector] = useState<PortfolioCategory | null>(() =>
@@ -164,6 +204,19 @@ function StudioAppShell() {
         path: '/crm',
         robots: 'noindex, nofollow',
       },
+      product: {
+        title: 'Interactive 3D Product Showcase & Delivery — 3d requests',
+        description:
+          'Inspect this production 3D model from every angle, material finish, and color swatch with instant PayPal checkout and download.',
+        path: `/product/${activeProductSlug}`,
+        robots: 'index, follow',
+      },
+      download: {
+        title: 'Download Your 3D Model — 3d requests Studio',
+        description: 'Verified payment receipt and instant 3D model download vault.',
+        path: `/download/${activeProductSlug}`,
+        robots: 'noindex, nofollow',
+      },
     };
 
     const seo = ROUTE_SEO[currentPage] || ROUTE_SEO.home;
@@ -209,10 +262,18 @@ function StudioAppShell() {
   // Synchronize hash in URL for bookmarking and browser navigation
   useEffect(() => {
     const handleHashChange = () => {
-      const next = resolvePageFromHash(window.location.hash);
+      const next = parseRouteFromRaw(window.location.hash);
       if (next) {
-        setCurrentPage(next);
-        if (next === 'portfolio') {
+        setCurrentPage(next.page);
+        if (next.productSlug) {
+          setActiveProductSlug(next.productSlug);
+        }
+        if (next.page === 'download') {
+          setActiveOrderId(next.orderId || null);
+          setShowSplash(false);
+        } else if (next.page === 'product') {
+          setShowSplash(false);
+        } else if (next.page === 'portfolio') {
           setShowSplash(false);
           const hashSector = resolveSectorFromHash(window.location.hash);
           if (hashSector) {
@@ -231,11 +292,36 @@ function StudioAppShell() {
 
   const handleNavigate = (page: PageType) => {
     setCurrentPage(page);
-    if (page === 'portfolio' || page === 'black-friday') {
+    if (
+      page === 'portfolio' ||
+      page === 'black-friday' ||
+      page === 'product' ||
+      page === 'download'
+    ) {
       setShowSplash(false);
       setPortfolioTargetSector(null);
     }
     window.location.hash = page;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenProductPage = (slug: string) => {
+    setShowSplash(false);
+    setActiveProductSlug(slug);
+    setCurrentPage('product');
+    window.location.hash = `product/${encodeURIComponent(slug)}`;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenDownloadPage = (slug: string, orderId?: string) => {
+    const resolvedOrderId = orderId || `ORD-${Date.now()}`;
+    setShowSplash(false);
+    setActiveProductSlug(slug);
+    setActiveOrderId(resolvedOrderId);
+    setCurrentPage('download');
+    window.location.hash = `download/${encodeURIComponent(slug)}?order=${encodeURIComponent(
+      resolvedOrderId
+    )}`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -282,13 +368,17 @@ function StudioAppShell() {
       {/* Fixed Scroll-Scrubbed 3D Video Background (20s ping-pong loop when request form is open) */}
       <ScrollVideoBackground autoPlayPingPong={isBriefingOpen} cycleDurationSec={20} />
 
-      {/* Minimal Brand-Aligned 3D Studio Entry Splash Transition (excluded from Portfolio & Black Friday pages) */}
-      {showSplash && currentPage !== 'portfolio' && currentPage !== 'black-friday' && (
-        <StudioSplashScreen
-          onComplete={handleSplashComplete}
-          is3dReady={is3dReady}
-        />
-      )}
+      {/* Minimal Brand-Aligned 3D Studio Entry Splash Transition */}
+      {showSplash &&
+        currentPage !== 'portfolio' &&
+        currentPage !== 'black-friday' &&
+        currentPage !== 'product' &&
+        currentPage !== 'download' && (
+          <StudioSplashScreen
+            onComplete={handleSplashComplete}
+            is3dReady={is3dReady}
+          />
+        )}
 
       {/* Sticky Global Navigation */}
       <Header
@@ -359,6 +449,8 @@ function StudioAppShell() {
                 <CrmDashboardPage
                   onNavigate={handleNavigate}
                   onPreviewProject={handleSelectProject}
+                  onOpenProductPage={handleOpenProductPage}
+                  onOpenDownloadPreview={(slug) => handleOpenDownloadPage(slug, `PREVIEW-${Date.now()}`)}
                 />
               )}
 
@@ -369,20 +461,85 @@ function StudioAppShell() {
                   onOpenPortfolioSector={handleOpenPortfolioSector}
                 />
               )}
+
+              {currentPage === 'product' && (
+                <ProductShowcasePage
+                  productSlug={activeProductSlug}
+                  onNavigate={handleNavigate}
+                  onPaymentSuccess={handleOpenDownloadPage}
+                />
+              )}
+
+              {currentPage === 'download' && (
+                <ProductDownloadPage
+                  productSlug={activeProductSlug}
+                  orderId={activeOrderId}
+                  onNavigate={handleNavigate}
+                  onOpenProduct={handleOpenProductPage}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </Suspense>
       </main>
 
-      {/* Studio Footer */}
-      <Footer
-        onNavigate={handleNavigate}
-        onRequestClick={() => handleOpenBriefing()}
-        onReplayIntro={() => {
-          window.scrollTo({ top: 0, behavior: 'instant' });
-          setShowSplash(true);
-        }}
-      />
+      {/* Studio Footer: Full footer on main pages, sleek minimal legitimacy bar on product & download pages */}
+      {currentPage !== 'product' && currentPage !== 'download' ? (
+        <Footer
+          onNavigate={handleNavigate}
+          onRequestClick={() => handleOpenBriefing()}
+          onReplayIntro={() => {
+            window.scrollTo({ top: 0, behavior: 'instant' });
+            setShowSplash(true);
+          }}
+        />
+      ) : (
+        <footer className="relative z-10 border-t border-white/10 bg-[#08080a] text-[#8e8b9b]">
+          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[11px] font-mono">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleNavigate('home')}
+                className="font-display text-xs font-extrabold tracking-tight text-[#fcfcfc] hover:text-white transition-colors cursor-pointer"
+              >
+                3D REQUESTS<span className="text-[#fe1e34]">.</span>
+              </button>
+              <span aria-hidden="true" className="text-white/20">·</span>
+              <span>© {new Date().getFullYear()} 3D Requests Studio</span>
+            </div>
+
+            <nav aria-label="Minimal footer navigation" className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <button
+                type="button"
+                onClick={() => handleNavigate('portfolio')}
+                className="hover:text-[#fcfcfc] transition-colors cursor-pointer"
+              >
+                Portfolio
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('about')}
+                className="hover:text-[#fcfcfc] transition-colors cursor-pointer"
+              >
+                About
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('contact')}
+                className="hover:text-[#fcfcfc] transition-colors cursor-pointer"
+              >
+                Contact
+              </button>
+              <a
+                href="mailto:info@3drequests.com"
+                className="hover:text-[#fcfcfc] transition-colors"
+              >
+                info@3drequests.com
+              </a>
+            </nav>
+          </div>
+        </footer>
+      )}
 
       {/* Dedicated Full-Bleed WebGL Project Showcase Modal */}
       {selectedProject && (

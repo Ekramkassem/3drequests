@@ -3,22 +3,24 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { GMAIL_SCOPES } from './utils/gmailService.ts';
+import { DRIVE_SCOPES } from './utils/googleDriveService.ts';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'yosiffathy2020@gmail.com';
-export const SCOPES = GMAIL_SCOPES;
+export const SCOPES = Array.from(new Set([...GMAIL_SCOPES, ...DRIVE_SCOPES]));
 
 const app = initializeApp(firebaseConfig);
 
-// Bind explicitly to named Firestore database when provisioned, otherwise default
+// Bind explicitly to named Firestore database provisioned for this studio app
 const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const firestoreDatabaseId = configuredDbId || '(default)';
-export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
+export const firestoreDatabaseId =
+  configuredDbId || 'ai-studio-3drequests-7d53d256-959e-480a-80bb-0ef3726d620d';
+export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// Strict in-memory-only cache for Workspace OAuth access token (never localStorage/sessionStorage)
+// Strict in-memory-only cache for Workspace OAuth access token (Gmail + Drive; never localStorage/sessionStorage)
 let cachedGmailAccessToken: string | null = null;
 
 export function setGmailAccessToken(token: string | null): void {

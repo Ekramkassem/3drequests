@@ -1,0 +1,247 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  aggregateProductAnalytics,
+  buildGoogleDriveLinks,
+  calculateProductPricing,
+  detect3DModelFormat,
+  extractGoogleDriveFileId,
+  isSecretTestBypassEmail,
+  isValidProductSlug,
+  resolveProductFiles,
+  sanitizeProductForFirestore,
+  slugifyProductSlug,
+  STARTER_DEMO_PRODUCTS,
+} from './productDeliveryMath';
+import type {
+  ProductDownloadRecord,
+  ProductOrderReceipt,
+  ProductViewRecord,
+} from '../types';
+
+test('slugifyProductSlug generates clean URL-safe slugs and validates properly', () => {
+  assert.equal(slugifyProductSlug('Cyber Samurai Helmet v2!'), 'cyber-samurai-helmet-v2');
+  assert.equal(slugifyProductSlug('  My___Custom  Product  '), 'my-custom-product');
+  assert.equal(slugifyProductSlug('!!!', 'fallback-item'), 'fallback-item');
+  assert.equal(isValidProductSlug('cyber-samurai-v2'), true);
+  assert.equal(isValidProductSlug('UPPERCASE'), false);
+  assert.equal(isValidProductSlug('a'), false);
+  assert.equal(isValidProductSlug('bad/slug'), false);
+});
+
+test('calculateProductPricing computes percentage and fixed taxes accurately', () => {
+  const pct = calculateProductPricing(120, 'percent', 15);
+  assert.equal(pct.subtotalUsd, 120);
+  assert.equal(pct.taxAmountUsd, 18);
+  assert.equal(pct.totalUsd, 138);
+  assert.equal(pct.effectiveTaxPercent, 15);
+
+  const fixed = calculateProductPricing(95, 'fixed', 5.5);
+  assert.equal(fixed.subtotalUsd, 95);
+  assert.equal(fixed.taxAmountUsd, 5.5);
+  assert.equal(fixed.totalUsd, 100.5);
+
+  const zero = calculateProductPricing(-10, 'percent', -5);
+  assert.equal(zero.subtotalUsd, 0);
+  assert.equal(zero.taxAmountUsd, 0);
+  assert.equal(zero.totalUsd, 0);
+});
+
+test('extractGoogleDriveFileId parses share URLs, download URLs, and raw IDs', () => {
+  const sampleId = '1AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+  assert.equal(
+    extractGoogleDriveFileId(`https://drive.google.com/file/d/${sampleId}/view?usp=sharing`),
+    sampleId
+  );
+  assert.equal(
+    extractGoogleDriveFileId(`https://drive.google.com/uc?export=download&id=${sampleId}`),
+    sampleId
+  );
+  assert.equal(
+    extractGoogleDriveFileId(`https://drive.google.com/open?id=${sampleId}`),
+    sampleId
+  );
+  assert.equal(extractGoogleDriveFileId(sampleId), sampleId);
+  assert.equal(extractGoogleDriveFileId('https://example.com/file.glb'), null);
+
+  const links = buildGoogleDriveLinks(sampleId);
+  assert.equal(links.shareUrl, `https://drive.google.com/file/d/${sampleId}/view?usp=sharing`);
+  assert.equal(links.directDownloadUrl, `https://drive.google.com/uc?export=download&id=${sampleId}`);
+  assert.equal(links.previewProxyUrl, `/api/products/drive-proxy/${sampleId}`);
+});
+
+test('detect3DModelFormat identifies standard 3D mesh formats including .3mf', () => {
+  assert.equal(detect3DModelFormat('hero.glb'), 'glb');
+  assert.equal(detect3DModelFormat('MODEL.STL?token=123'), 'stl');
+  assert.equal(detect3DModelFormat('character.fbx'), 'fbx');
+  assert.equal(detect3DModelFormat('sculpture.obj'), 'obj');
+  assert.equal(detect3DModelFormat('multi-color-print.3mf'), '3mf');
+  assert.equal(detect3DModelFormat('MULTICOLOR.3MF?download=1'), '3mf');
+  assert.equal(detect3DModelFormat('archive.zip'), 'zip');
+});
+
+test('isSecretTestBypassEmail matches ONLY yosiffathy2012@gmail.com (case-insensitive)', () => {
+  assert.equal(isSecretTestBypassEmail('yosiffathy2012@gmail.com'), true);
+  assert.equal(isSecretTestBypassEmail('  YOSIFFATHY2012@GMAIL.COM  '), true);
+  assert.equal(isSecretTestBypassEmail('yosiffathy2020@gmail.com'), false);
+  assert.equal(isSecretTestBypassEmail('other@example.com'), false);
+  assert.equal(isSecretTestBypassEmail(''), false);
+});
+
+test('resolveProductFiles returns multi-file array or synthesizes primary fallback', () => {
+  const multi = resolveProductFiles(STARTER_DEMO_PRODUCTS[0]);
+  assert.equal(multi.length, 2);
+  assert.equal(multi[0].format, 'glb');
+  assert.equal(multi[1].format, '3mf');
+
+  const single = resolveProductFiles(STARTER_DEMO_PRODUCTS[2]);
+  assert.equal(single.length, 1);
+  assert.equal(single[0].format, '3mf');
+});
+
+test('sanitizeProductForFirestore enforces bounded fields, calculated totals, and multi-file assets', () => {
+  const sample = {
+    ...STARTER_DEMO_PRODUCTS[0],
+    slug: 'Custom Product 99!!',
+    priceUsd: 200,
+    taxMode: 'percent' as const,
+    taxValue: 14,
+  };
+  const sanitized = sanitizeProductForFirestore(sample, 'admin-uid-123');
+  assert.equal(sanitized.id, 'custom-product-99');
+  assert.equal(sanitized.slug, 'custom-product-99');
+  assert.equal(sanitized.priceUsd, 200);
+  assert.equal(sanitized.taxAmountUsd, 28);
+  assert.equal(sanitized.totalUsd, 228);
+  assert.equal(sanitized.updatedBy, 'admin-uid-123');
+  assert.ok(Array.isArray(sanitized.files));
+  assert.equal((sanitized.files as unknown[]).length, 2);
+});
+
+test('aggregateProductAnalytics deduplicates visitors, ranks countries, and joins paid orders with downloads', () => {
+  const views: ProductViewRecord[] = [
+    {
+      id: 'v1',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      visitorId: 'vis_a',
+      countryCode: 'EG',
+      countryName: 'Egypt',
+      createdAtMs: 1000,
+    },
+    {
+      id: 'v2',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      visitorId: 'vis_a', // Duplicate visitor for same product
+      countryCode: 'EG',
+      countryName: 'Egypt',
+      createdAtMs: 2000,
+    },
+    {
+      id: 'v3',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      visitorId: 'vis_b',
+      countryCode: 'US',
+      countryName: 'United States',
+      createdAtMs: 3000,
+    },
+    {
+      id: 'v4',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      visitorId: 'vis_c',
+      countryCode: 'US',
+      countryName: 'United States',
+      createdAtMs: 4000,
+    },
+    {
+      id: 'v5',
+      productId: 'other-product',
+      productSlug: 'other-product',
+      visitorId: 'vis_d',
+      countryCode: 'DE',
+      countryName: 'Germany',
+      createdAtMs: 5000,
+    },
+  ];
+
+  const orders: ProductOrderReceipt[] = [
+    {
+      orderId: 'ORD-1',
+      captureId: 'CAP-1',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      productName: 'Valkyrie',
+      subtotalUsd: 120,
+      taxAmountUsd: 12,
+      totalUsd: 132,
+      currency: 'USD',
+      buyerName: 'Buyer One',
+      buyerEmail: 'one@example.com',
+      paymentMethod: 'PayPal',
+      paidAtMs: 6000,
+    },
+    {
+      orderId: 'ORD-2',
+      captureId: 'CAP-2',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      productName: 'Valkyrie',
+      subtotalUsd: 120,
+      taxAmountUsd: 12,
+      totalUsd: 132,
+      currency: 'USD',
+      buyerName: 'Buyer Two',
+      buyerEmail: 'two@example.com',
+      paymentMethod: 'Card',
+      paidAtMs: 7000,
+    },
+  ];
+
+  const downloads: ProductDownloadRecord[] = [
+    {
+      id: 'dl-1',
+      orderId: 'ORD-1',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      buyerName: 'Buyer One',
+      buyerEmail: 'one@example.com',
+      fileName: 'valkyrie-mk4-helmet.glb',
+      createdAtMs: 8000,
+    },
+    {
+      id: 'dl-2',
+      orderId: 'ORD-1',
+      productId: 'chrono-mecha-helm',
+      productSlug: 'chrono-mecha-helm',
+      buyerName: 'Buyer One',
+      buyerEmail: 'one@example.com',
+      fileName: 'valkyrie-mk4-print-ready.3mf',
+      createdAtMs: 8500,
+    },
+  ];
+
+  const summary = aggregateProductAnalytics('chrono-mecha-helm', views, orders, downloads);
+  assert.equal(summary.uniqueVisitors, 3);
+  assert.equal(summary.countries.length, 2);
+  assert.equal(summary.countries[0].countryCode, 'US');
+  assert.equal(summary.countries[0].visitors, 2);
+  assert.equal(summary.countries[1].countryCode, 'EG');
+  assert.equal(summary.countries[1].visitors, 1);
+  assert.equal(summary.paidOrdersCount, 2);
+  assert.equal(summary.downloadedOrdersCount, 1);
+  assert.equal(summary.totalDownloadsCount, 2);
+
+  // Ordered newest first (ORD-2 then ORD-1)
+  assert.equal(summary.buyers[0].order.orderId, 'ORD-2');
+  assert.equal(summary.buyers[0].downloaded, false);
+  assert.equal(summary.buyers[1].order.orderId, 'ORD-1');
+  assert.equal(summary.buyers[1].downloaded, true);
+  assert.equal(summary.buyers[1].downloadCount, 2);
+  assert.deepEqual(summary.buyers[1].downloadedFiles, [
+    'valkyrie-mk4-helmet.glb',
+    'valkyrie-mk4-print-ready.3mf',
+  ]);
+});

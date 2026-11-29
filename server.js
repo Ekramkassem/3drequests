@@ -1,8 +1,10 @@
 // server.ts
+import "dotenv/config";
 import express from "express";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import nodemailer from "nodemailer";
 import { initializeApp, getApps, getApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 
@@ -12,12 +14,12 @@ var firebase_applet_config_default = {
   appId: "1:833925805499:web:3a61a94356a99191a1409e",
   apiKey: "AIzaSyBbcWtqcF5AIrlhCrDUKPajzd1YikqozQA",
   authDomain: "gen-lang-client-0696204962.firebaseapp.com",
-  firestoreDatabaseId: "ai-studio-3drequests-7d53d256-959e-480a-80bb-0ef3726d620d",
   storageBucket: "gen-lang-client-0696204962.firebasestorage.app",
   messagingSenderId: "833925805499",
   measurementId: "",
   oAuthClientId: "833925805499-cq5abt9a485eoakhigu0qf6f2fu3brv7.apps.googleusercontent.com",
-  recaptchaSiteKey: ""
+  recaptchaSiteKey: "",
+  firestoreDatabaseId: "ai-studio-3drequests-7d53d256-959e-480a-80bb-0ef3726d620d"
 };
 
 // src/utils/gmailService.ts
@@ -333,6 +335,43 @@ var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var BOOTSTRAP_ADMIN_EMAIL = "yosiffathy2020@gmail.com";
 var GMAIL_RELAY_FILE = path.join(__dirname, ".studio-gmail-relay.json");
+var ENV_LOCAL_FILE = path.join(__dirname, ".env.local");
+function readLocalEnvOverrides() {
+  const out = {};
+  try {
+    if (fs.existsSync(ENV_LOCAL_FILE)) {
+      const lines = fs.readFileSync(ENV_LOCAL_FILE, "utf-8").split(/\r?\n/);
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eqIdx = line.indexOf("=");
+        if (eqIdx > 0) {
+          const key = line.slice(0, eqIdx).trim();
+          const val = line.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, "");
+          if (key && val) out[key] = val;
+        }
+      }
+    }
+  } catch {
+  }
+  return out;
+}
+var AUTO_SEND_RATE_WINDOW_MS = 10 * 60 * 1e3;
+var AUTO_SEND_MAX_PER_WINDOW = 12;
+var autoSendRateBuckets = /* @__PURE__ */ new Map();
+function isAutoSendRateLimited(ipKey) {
+  const now = Date.now();
+  const recent = (autoSendRateBuckets.get(ipKey) || []).filter(
+    (ts) => now - ts < AUTO_SEND_RATE_WINDOW_MS
+  );
+  if (recent.length >= AUTO_SEND_MAX_PER_WINDOW) {
+    autoSendRateBuckets.set(ipKey, recent);
+    return true;
+  }
+  recent.push(now);
+  autoSendRateBuckets.set(ipKey, recent);
+  return false;
+}
 var adminApp = getApps().length ? getApp() : initializeApp({
   projectId: firebase_applet_config_default.projectId
 });
@@ -397,6 +436,85 @@ async function verifyStudioAdminBearer(authHeader) {
     };
   }
 }
+function resolveGmailSmtpConfig() {
+  const localEnv = readLocalEnvOverrides();
+  const user = (process.env.GMAIL_SMTP_USER || localEnv.GMAIL_SMTP_USER || "").trim();
+  const appPassword = (process.env.GMAIL_SMTP_APP_PASSWORD || localEnv.GMAIL_SMTP_APP_PASSWORD || "").replace(/\s+/g, "");
+  const envRecipient = (process.env.REQUEST_RECIPIENT_EMAIL || localEnv.REQUEST_RECIPIENT_EMAIL || "").trim();
+  const recipientEmail = envRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envRecipient) ? envRecipient : relayState.recipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL;
+  const configured = Boolean(
+    user && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user) && appPassword.length >= 12
+  );
+  return { user, appPassword, recipientEmail, configured };
+}
+function buildSmtpInlineAttachment(record) {
+  const safeUrl = sanitizeImageAttachmentDataUrl(record.fileAttachmentDataUrl);
+  if (!safeUrl) return null;
+  const match = safeUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  const mimeType = match[1] === "image/jpg" ? "image/jpeg" : match[1];
+  const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+  const baseLabel = (record.fileAttachmentName || `reference-${record.referenceCode}`).split(" (")[0].replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.(png|jpe?g|webp|gif)$/i, "").slice(0, 72) || `reference-${record.referenceCode}`;
+  return {
+    filename: `${baseLabel}.${ext}`,
+    content: Buffer.from(match[2], "base64"),
+    contentType: mimeType,
+    cid: `refimg_${record.referenceCode.replace(/[^a-zA-Z0-9]/g, "")}@3drequests.studio`
+  };
+}
+async function sendViaPermanentGmailSmtp(record, targetEmail) {
+  const smtp = resolveGmailSmtpConfig();
+  if (!smtp.configured) {
+    throw new Error("Permanent Gmail SMTP credentials are not configured on the server.");
+  }
+  const transporter = nodemailer.createTransport({
+    host: "smtp.gmail.com",
+    port: 465,
+    secure: true,
+    auth: {
+      user: smtp.user,
+      pass: smtp.appPassword
+    }
+  });
+  const formatted = formatClientRequestEmail(record, targetEmail);
+  const inlineAttachment = buildSmtpInlineAttachment(record);
+  const info = await transporter.sendMail({
+    from: `"3D Requests Studio" <${smtp.user}>`,
+    to: targetEmail,
+    replyTo: formatted.replyTo || void 0,
+    subject: formatted.subject,
+    text: formatted.textBody,
+    html: formatted.htmlBody,
+    attachments: inlineAttachment ? [inlineAttachment] : void 0
+  });
+  return { messageId: String(info.messageId || "smtp-sent") };
+}
+function buildSanitizedClientRequestRecord(body, targetEmail) {
+  return {
+    id: String(body.id || `req-${Date.now()}`).slice(0, 96),
+    referenceCode: String(body.referenceCode || "REQ-000000").slice(0, 32),
+    source: body.source === "request-modal" ? "request-modal" : "contact-form",
+    sectorId: String(body.sectorId || "product").slice(0, 64),
+    sectorLabel: String(body.sectorLabel || "Product Design").slice(0, 80),
+    projectType: String(body.projectType || "Product Design").slice(0, 120),
+    executionTier: body.executionTier ? String(body.executionTier).slice(0, 80) : void 0,
+    addons: Array.isArray(body.addons) ? body.addons.map((a) => String(a).slice(0, 120)).slice(0, 20) : [],
+    budgetRange: String(body.budgetRange || "").slice(0, 120),
+    desiredTimeline: String(body.desiredTimeline || "").slice(0, 120),
+    projectDescription: String(body.projectDescription || "").slice(0, 4e3),
+    fileAttachmentName: body.fileAttachmentName ? String(body.fileAttachmentName).slice(0, 240) : void 0,
+    fileAttachmentDataUrl: sanitizeImageAttachmentDataUrl(body.fileAttachmentDataUrl) || void 0,
+    requiresNda: Boolean(body.requiresNda),
+    name: String(body.name || "").slice(0, 120),
+    email: String(body.email || "").slice(0, 160),
+    company: body.company ? String(body.company).slice(0, 160) : void 0,
+    preferredChannel: body.preferredChannel ? String(body.preferredChannel).slice(0, 180) : void 0,
+    status: "new",
+    emailStatus: "pending",
+    emailedTo: targetEmail,
+    createdAtMs: typeof body.createdAtMs === "number" ? body.createdAtMs : Date.now()
+  };
+}
 async function startServer() {
   const app = express();
   app.set("trust proxy", 1);
@@ -404,19 +522,25 @@ async function startServer() {
   app.use(express.json({ limit: "2mb" }));
   app.get("/api/health", (_req, res) => {
     const { clientId, clientSecret, mode } = resolvePayPalConfig();
+    const smtp = resolveGmailSmtpConfig();
     res.json({
       ok: true,
       env: process.env.NODE_ENV || "development",
       paypalMode: mode,
       paypalConfigured: Boolean(clientId && clientSecret),
-      gmailRelayActive: Boolean(relayState.accessToken)
+      gmailRelayActive: Boolean(smtp.configured || relayState.accessToken),
+      gmailRelayPermanent: smtp.configured
     });
   });
   app.get("/api/gmail-relay/status", (_req, res) => {
+    const smtp = resolveGmailSmtpConfig();
+    const isPermanent = smtp.configured;
     res.json({
-      active: Boolean(relayState.accessToken),
-      connectedEmail: relayState.connectedEmail,
-      recipientEmail: relayState.recipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL,
+      active: Boolean(isPermanent || relayState.accessToken),
+      permanent: isPermanent,
+      mode: isPermanent ? "permanent-smtp" : relayState.accessToken ? "oauth-session" : "inactive",
+      connectedEmail: isPermanent ? smtp.user : relayState.connectedEmail,
+      recipientEmail: smtp.recipientEmail,
       updatedAtMs: relayState.updatedAtMs,
       lastSentAtMs: relayState.lastSentAtMs,
       lastMessageId: relayState.lastMessageId,
@@ -480,11 +604,165 @@ async function startServer() {
     persistRelayState();
     res.json({ ok: true, active: false });
   });
+  app.post("/api/gmail-relay/recipient", async (req, res) => {
+    const authCheck = await verifyStudioAdminBearer(req.headers.authorization);
+    if (!authCheck.ok) {
+      res.status(403).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const { recipientEmail } = req.body || {};
+    const clean = typeof recipientEmail === "string" ? recipientEmail.trim() : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      res.status(400).json({ ok: false, error: "Please provide a valid target email address." });
+      return;
+    }
+    relayState = {
+      ...relayState,
+      recipientEmail: clean,
+      updatedAtMs: Date.now()
+    };
+    persistRelayState();
+    res.json({ ok: true, recipientEmail: clean });
+  });
+  app.post("/api/gmail-relay/test", async (req, res) => {
+    const authCheck = await verifyStudioAdminBearer(req.headers.authorization);
+    if (!authCheck.ok) {
+      res.status(403).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const smtp = resolveGmailSmtpConfig();
+    if (!smtp.configured) {
+      res.status(400).json({
+        ok: false,
+        error: "Permanent Gmail SMTP is not configured yet. Set GMAIL_SMTP_USER and GMAIL_SMTP_APP_PASSWORD in your environment secrets."
+      });
+      return;
+    }
+    const bodyRecipient = typeof req.body?.recipientEmail === "string" ? req.body.recipientEmail.trim() : "";
+    const targetEmail = bodyRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bodyRecipient) ? bodyRecipient : smtp.recipientEmail;
+    try {
+      const transporter = nodemailer.createTransport({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        auth: {
+          user: smtp.user,
+          pass: smtp.appPassword
+        }
+      });
+      await transporter.verify();
+      const info = await transporter.sendMail({
+        from: `"3D Requests Studio" <${smtp.user}>`,
+        to: targetEmail,
+        subject: "[3D Requests Studio] Permanent 24/7 Gmail Relay Verified",
+        text: `Your permanent 24/7 Gmail SMTP relay is active.
+
+Sender: ${smtp.user}
+Target Inbox: ${targetEmail}
+Verified At: ${(/* @__PURE__ */ new Date()).toUTCString()}
+
+All future client form submissions will be delivered automatically without requiring you to stay signed in.`
+      });
+      relayState.lastSentAtMs = Date.now();
+      relayState.lastMessageId = String(info.messageId || "smtp-test");
+      relayState.lastError = null;
+      persistRelayState();
+      res.json({
+        ok: true,
+        messageId: String(info.messageId || "smtp-test"),
+        emailedTo: targetEmail,
+        sender: smtp.user
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "SMTP verification failed.";
+      relayState.lastError = errMsg;
+      persistRelayState();
+      res.status(500).json({ ok: false, error: errMsg });
+    }
+  });
+  app.post("/api/gmail-relay/send-record", async (req, res) => {
+    const authCheck = await verifyStudioAdminBearer(req.headers.authorization);
+    if (!authCheck.ok) {
+      res.status(403).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const { record: rawRecord, recipientEmail } = req.body || {};
+    if (!rawRecord || typeof rawRecord.name !== "string" || typeof rawRecord.email !== "string") {
+      res.status(400).json({ ok: false, error: "Valid client request record is required." });
+      return;
+    }
+    const smtp = resolveGmailSmtpConfig();
+    const cleanRecipient = typeof recipientEmail === "string" ? recipientEmail.trim() : "";
+    const targetEmail = cleanRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanRecipient) ? cleanRecipient : smtp.recipientEmail;
+    const record = buildSanitizedClientRequestRecord(rawRecord, targetEmail);
+    if (smtp.configured) {
+      try {
+        const sent = await sendViaPermanentGmailSmtp(record, targetEmail);
+        relayState.lastSentAtMs = Date.now();
+        relayState.lastMessageId = sent.messageId;
+        relayState.lastError = null;
+        persistRelayState();
+        res.json({ ok: true, messageId: sent.messageId, emailedTo: targetEmail, mode: "permanent-smtp" });
+        return;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : "Permanent Gmail SMTP dispatch failed.";
+        relayState.lastError = errMsg;
+        persistRelayState();
+        res.status(500).json({ ok: false, error: errMsg });
+        return;
+      }
+    }
+    res.status(400).json({
+      ok: false,
+      error: "Permanent Gmail SMTP is not configured on the server."
+    });
+  });
   app.post("/api/client-requests/auto-send", async (req, res) => {
+    const ipKey = String(req.ip || req.socket.remoteAddress || "unknown");
+    if (isAutoSendRateLimited(ipKey)) {
+      res.status(429).json({
+        ok: false,
+        sent: false,
+        error: "Too many requests from this IP. Please try again shortly."
+      });
+      return;
+    }
     const body = req.body;
     if (!body || typeof body.name !== "string" || body.name.trim().length < 2 || typeof body.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) || typeof body.projectDescription !== "string" || body.projectDescription.trim().length < 15) {
       res.status(400).json({ ok: false, sent: false, error: "Invalid client request payload." });
       return;
+    }
+    const smtp = resolveGmailSmtpConfig();
+    const targetEmail = smtp.recipientEmail;
+    const record = buildSanitizedClientRequestRecord(body, targetEmail);
+    if (smtp.configured) {
+      try {
+        const sent = await sendViaPermanentGmailSmtp(record, targetEmail);
+        relayState.lastSentAtMs = Date.now();
+        relayState.lastMessageId = sent.messageId;
+        relayState.lastError = null;
+        persistRelayState();
+        res.json({
+          ok: true,
+          sent: true,
+          mode: "permanent-smtp",
+          messageId: sent.messageId,
+          emailedTo: targetEmail
+        });
+        return;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : "Permanent Gmail SMTP send failed.";
+        relayState.lastError = errMsg;
+        persistRelayState();
+        if (!relayState.accessToken) {
+          res.json({
+            ok: false,
+            sent: false,
+            error: errMsg
+          });
+          return;
+        }
+      }
     }
     if (!relayState.accessToken) {
       res.json({
@@ -494,31 +772,6 @@ async function startServer() {
       });
       return;
     }
-    const targetEmail = relayState.recipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL;
-    const record = {
-      id: String(body.id || `req-${Date.now()}`).slice(0, 96),
-      referenceCode: String(body.referenceCode || "REQ-000000").slice(0, 32),
-      source: body.source === "request-modal" ? "request-modal" : "contact-form",
-      sectorId: String(body.sectorId || "product").slice(0, 64),
-      sectorLabel: String(body.sectorLabel || "Product Design").slice(0, 80),
-      projectType: String(body.projectType || "Product Design").slice(0, 120),
-      executionTier: body.executionTier ? String(body.executionTier).slice(0, 80) : void 0,
-      addons: Array.isArray(body.addons) ? body.addons.map((a) => String(a).slice(0, 120)).slice(0, 20) : [],
-      budgetRange: String(body.budgetRange || "").slice(0, 120),
-      desiredTimeline: String(body.desiredTimeline || "").slice(0, 120),
-      projectDescription: String(body.projectDescription || "").slice(0, 4e3),
-      fileAttachmentName: body.fileAttachmentName ? String(body.fileAttachmentName).slice(0, 240) : void 0,
-      fileAttachmentDataUrl: sanitizeImageAttachmentDataUrl(body.fileAttachmentDataUrl) || void 0,
-      requiresNda: Boolean(body.requiresNda),
-      name: String(body.name || "").slice(0, 120),
-      email: String(body.email || "").slice(0, 160),
-      company: body.company ? String(body.company).slice(0, 160) : void 0,
-      preferredChannel: body.preferredChannel ? String(body.preferredChannel).slice(0, 180) : void 0,
-      status: "new",
-      emailStatus: "pending",
-      emailedTo: targetEmail,
-      createdAtMs: typeof body.createdAtMs === "number" ? body.createdAtMs : Date.now()
-    };
     try {
       const formatted = formatClientRequestEmail(record, targetEmail);
       const gmailRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
@@ -554,6 +807,7 @@ async function startServer() {
       res.json({
         ok: true,
         sent: true,
+        mode: "oauth-session",
         messageId: sentData.id || "sent",
         emailedTo: targetEmail
       });
@@ -568,35 +822,13 @@ async function startServer() {
       });
     }
   });
-  const ENV_LOCAL_FILE = path.join(__dirname, ".env.local");
-  function readLocalEnvOverrides() {
-    const out = {};
-    try {
-      if (fs.existsSync(ENV_LOCAL_FILE)) {
-        const lines = fs.readFileSync(ENV_LOCAL_FILE, "utf-8").split(/\r?\n/);
-        for (const raw of lines) {
-          const line = raw.trim();
-          if (!line || line.startsWith("#")) continue;
-          const eqIdx = line.indexOf("=");
-          if (eqIdx > 0) {
-            const key = line.slice(0, eqIdx).trim();
-            const val = line.slice(eqIdx + 1).trim();
-            if (key && val) out[key] = val;
-          }
-        }
-      }
-    } catch {
-    }
-    return out;
-  }
   const PAYPAL_BASE_PRICE_USD = 250;
   const PAYPAL_BF60_PRICE_USD = 100;
   const PAYPAL_SECRET_99_PRICE_USD = 0.5;
   const PAYPAL_PROMO_CODE = "BF60";
   const PAYPAL_SECRET_99_CODES = /* @__PURE__ */ new Set(["TEST99"]);
-  const PAYPAL_DEFAULT_CLIENT_ID = "BAAd-nziQ99AhvqdT4IgV0IzAMUmoSCyb_J_PnzQfcj3avcX6BEa3ek2l3L_0MQWR_wzM_n2GSEmf6Bmtw";
   const PAYPAL_LIVE_API_BASE = "https://api-m.paypal.com";
-  const PAYPAL_SANDBOX_API_BASE = "https://api-m.sandbox.paypal.com";
+  const PAYPAL_ORDER_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
   function resolvePayPalPromoPricing(rawPromo) {
     const normalized = typeof rawPromo === "string" ? rawPromo.trim().toUpperCase() : "";
     if (normalized === PAYPAL_PROMO_CODE) {
@@ -624,19 +856,35 @@ async function startServer() {
   }
   function resolvePayPalConfig() {
     const localEnv = readLocalEnvOverrides();
-    const clientId = process.env.PAYPAL_CLIENT_ID?.trim() || process.env.VITE_PAYPAL_CLIENT_ID?.trim() || localEnv.PAYPAL_CLIENT_ID || PAYPAL_DEFAULT_CLIENT_ID;
-    const clientSecret = process.env.PAYPAL_CLIENT_SECRET?.trim() || localEnv.PAYPAL_CLIENT_SECRET || "";
-    const mode = (process.env.PAYPAL_MODE?.trim() || localEnv.PAYPAL_MODE || "live").toLowerCase();
-    return { clientId, clientSecret, mode };
+    const envClientId = process.env.PAYPAL_CLIENT_ID?.trim() || process.env.VITE_PAYPAL_CLIENT_ID?.trim() || "";
+    const envClientSecret = process.env.PAYPAL_CLIENT_SECRET?.trim() || "";
+    const envMode = (process.env.PAYPAL_MODE || "").trim().toLowerCase();
+    const localClientId = localEnv.PAYPAL_CLIENT_ID?.trim() || localEnv.VITE_PAYPAL_CLIENT_ID?.trim() || "";
+    const localClientSecret = localEnv.PAYPAL_CLIENT_SECRET?.trim() || "";
+    const localMode = (localEnv.PAYPAL_MODE || "").trim().toLowerCase();
+    const preferLocalLive = envMode === "sandbox" && localMode === "live" && Boolean(localClientId && localClientSecret);
+    const clientId = preferLocalLive ? localClientId : envClientId || localClientId;
+    const clientSecret = preferLocalLive ? localClientSecret : envClientSecret || localClientSecret;
+    return {
+      clientId,
+      clientSecret,
+      mode: "live",
+      fallbackLive: !preferLocalLive && localClientId && localClientSecret && (localClientId !== clientId || localClientSecret !== clientSecret) ? { clientId: localClientId, clientSecret: localClientSecret } : null
+    };
   }
   async function getPayPalAuth() {
-    const { clientId, clientSecret, mode } = resolvePayPalConfig();
-    if (!clientId || !clientSecret) return null;
-    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
-    const candidateBases = mode === "sandbox" ? [PAYPAL_SANDBOX_API_BASE] : [PAYPAL_LIVE_API_BASE];
-    for (const apiBase of candidateBases) {
+    const { clientId, clientSecret, fallbackLive } = resolvePayPalConfig();
+    const credentialPairs = [];
+    if (clientId && clientSecret) {
+      credentialPairs.push({ clientId, clientSecret });
+    }
+    if (fallbackLive) {
+      credentialPairs.push(fallbackLive);
+    }
+    for (const creds of credentialPairs) {
       try {
-        const tokenRes = await fetch(`${apiBase}/v1/oauth2/token`, {
+        const auth = Buffer.from(`${creds.clientId}:${creds.clientSecret}`).toString("base64");
+        const tokenRes = await fetch(`${PAYPAL_LIVE_API_BASE}/v1/oauth2/token`, {
           method: "POST",
           headers: {
             Authorization: `Basic ${auth}`,
@@ -647,7 +895,7 @@ async function startServer() {
         if (!tokenRes.ok) continue;
         const data = await tokenRes.json();
         if (data.access_token) {
-          return { accessToken: data.access_token, apiBase };
+          return { accessToken: data.access_token, apiBase: PAYPAL_LIVE_API_BASE };
         }
       } catch {
       }
@@ -659,6 +907,7 @@ async function startServer() {
     res.json({
       ok: true,
       mode: "live",
+      apiBase: PAYPAL_LIVE_API_BASE,
       clientId,
       clientIdConfigured: Boolean(clientId),
       serverSecretConfigured: Boolean(clientSecret),
@@ -740,13 +989,13 @@ async function startServer() {
   });
   app.post("/api/paypal/capture-order", async (req, res) => {
     const { orderId, promoCode, payerEmail, paymentMethod } = req.body || {};
-    if (!orderId || typeof orderId !== "string") {
-      res.status(400).json({ ok: false, error: "Missing PayPal orderId." });
+    if (!orderId || typeof orderId !== "string" || !PAYPAL_ORDER_ID_RE.test(orderId)) {
+      res.status(400).json({ ok: false, error: "Missing or invalid PayPal orderId." });
       return;
     }
     const { promoApplied, discountPercent, finalAmount, discountAmount } = resolvePayPalPromoPricing(promoCode);
     const paypalAuth = await getPayPalAuth();
-    if (paypalAuth && !orderId.startsWith("PP-ORD-")) {
+    if (paypalAuth) {
       try {
         const capRes = await fetch(
           `${paypalAuth.apiBase}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
@@ -801,6 +1050,385 @@ async function startServer() {
       error: "Unable to authenticate with PayPal Live API to capture this order."
     });
   });
+  const STUDIO_3D_UPLOADS_DIR = path.join(__dirname, ".studio-3d-uploads");
+  try {
+    if (!fs.existsSync(STUDIO_3D_UPLOADS_DIR)) {
+      fs.mkdirSync(STUDIO_3D_UPLOADS_DIR, { recursive: true });
+    }
+  } catch {
+  }
+  app.post(
+    "/api/products/upload-model",
+    express.raw({ type: "*/*", limit: "80mb" }),
+    async (req, res) => {
+      const authCheck = await verifyStudioAdminBearer(req.headers.authorization);
+      if (!authCheck.ok) {
+        res.status(403).json({ ok: false, error: authCheck.error });
+        return;
+      }
+      const rawName = String(req.headers["x-file-name"] || "model.glb");
+      const safeExtMatch = rawName.toLowerCase().match(/\.(glb|gltf|obj|stl|fbx|3mf|zip)$/);
+      if (!safeExtMatch) {
+        res.status(400).json({
+          ok: false,
+          error: "Unsupported 3D file format. Allowed: .glb, .gltf, .obj, .stl, .fbx, .3mf, .zip"
+        });
+        return;
+      }
+      const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (bodyBuf.length === 0) {
+        res.status(400).json({ ok: false, error: "Empty 3D model payload." });
+        return;
+      }
+      const baseSlug = rawName.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "model";
+      const storedFileName = `${baseSlug}-${Date.now()}.${safeExtMatch[1]}`;
+      const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
+      const targetPath = path.resolve(baseDir, storedFileName);
+      if (!targetPath.startsWith(baseDir + path.sep)) {
+        res.status(400).json({ ok: false, error: "Invalid upload destination." });
+        return;
+      }
+      try {
+        if (!fs.existsSync(baseDir)) {
+          fs.mkdirSync(baseDir, { recursive: true });
+        }
+        fs.writeFileSync(targetPath, bodyBuf);
+        res.json({
+          ok: true,
+          fileName: rawName.slice(0, 180),
+          storedFileName,
+          fileSizeBytes: bodyBuf.length,
+          modelFormat: safeExtMatch[1],
+          modelUrl: `/api/products/local-model/${encodeURIComponent(storedFileName)}`,
+          downloadUrl: `/api/products/local-model/${encodeURIComponent(storedFileName)}?download=1`
+        });
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to store 3D model on server."
+        });
+      }
+    }
+  );
+  app.get("/api/products/local-model/:fileName", (req, res) => {
+    const rawParam = String(req.params.fileName || "");
+    if (!/^[a-zA-Z0-9._-]+$/.test(rawParam)) {
+      res.status(400).json({ ok: false, error: "Invalid model file name." });
+      return;
+    }
+    const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
+    const targetPath = path.resolve(baseDir, rawParam);
+    if (!targetPath.startsWith(baseDir + path.sep)) {
+      res.status(400).json({ ok: false, error: "Invalid model path." });
+      return;
+    }
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).json({ ok: false, error: "3D model file not found." });
+      return;
+    }
+    if (req.query.download === "1") {
+      res.setHeader("Content-Disposition", `attachment; filename="${rawParam}"`);
+    }
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.sendFile(targetPath);
+  });
+  const geoLookupCache = /* @__PURE__ */ new Map();
+  const isPrivateOrLoopbackIp = (ip) => {
+    const clean = ip.replace(/^::ffff:/, "").trim();
+    if (!clean) return true;
+    if (clean === "::1" || clean === "localhost" || clean.startsWith("127.")) return true;
+    if (clean.startsWith("10.") || clean.startsWith("192.168.") || clean.startsWith("169.254.")) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
+    if (clean.startsWith("fc") || clean.startsWith("fd") || clean.startsWith("fe80:")) return true;
+    return false;
+  };
+  const countryCodeToName = (code) => {
+    try {
+      const display = new Intl.DisplayNames(["en"], { type: "region" });
+      return display.of(code.toUpperCase()) || code.toUpperCase();
+    } catch {
+      return code.toUpperCase();
+    }
+  };
+  app.get("/api/products/visitor-geo", async (req, res) => {
+    const headerCode = String(
+      req.headers["cf-ipcountry"] || req.headers["x-appengine-country"] || req.headers["x-vercel-ip-country"] || req.headers["x-country-code"] || ""
+    ).trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(headerCode) && headerCode !== "XX" && headerCode !== "ZZ") {
+      res.json({
+        ok: true,
+        countryCode: headerCode,
+        countryName: countryCodeToName(headerCode)
+      });
+      return;
+    }
+    const xff = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    const rawIp = (xff || req.socket.remoteAddress || "").replace(/^::ffff:/, "").trim();
+    const isValidPublicIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(rawIp) || /^[0-9a-fA-F:]{3,39}$/.test(rawIp);
+    if (isValidPublicIp && !isPrivateOrLoopbackIp(rawIp)) {
+      const cached = geoLookupCache.get(rawIp);
+      if (cached && Date.now() - cached.ts < 6 * 60 * 60 * 1e3) {
+        res.json({
+          ok: true,
+          countryCode: cached.countryCode,
+          countryName: cached.countryName
+        });
+        return;
+      }
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2200);
+        const geoRes = await fetch(`https://ipwho.is/${encodeURIComponent(rawIp)}`, {
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (geoRes.ok) {
+          const geoData = await geoRes.json().catch(() => null);
+          if (geoData?.success && geoData.country_code && /^[A-Z]{2}$/i.test(geoData.country_code)) {
+            const code = geoData.country_code.toUpperCase();
+            const name = String(geoData.country || countryCodeToName(code)).slice(0, 80);
+            geoLookupCache.set(rawIp, { countryCode: code, countryName: name, ts: Date.now() });
+            res.json({ ok: true, countryCode: code, countryName: name });
+            return;
+          }
+        }
+      } catch {
+      }
+    }
+    res.json({
+      ok: true,
+      countryCode: "UN",
+      countryName: "Direct / Local"
+    });
+  });
+  const ALLOWED_TEST_BYPASS_EMAIL = "yosiffathy2012@gmail.com";
+  app.post("/api/paypal/test-bypass-order", (req, res) => {
+    const { productId, productSlug, productName, subtotalUsd, taxAmountUsd, buyerName, buyerEmail } = req.body || {};
+    const normalizedEmail = String(buyerEmail || "").trim().toLowerCase();
+    if (normalizedEmail !== ALLOWED_TEST_BYPASS_EMAIL) {
+      res.status(403).json({
+        ok: false,
+        error: "Test checkout bypass is restricted to the authorized studio test email."
+      });
+      return;
+    }
+    const safeSubtotal = Math.round(Math.max(0, Math.min(1e5, Number(subtotalUsd) || 0)) * 100) / 100;
+    const safeTax = Math.round(Math.max(0, Math.min(5e4, Number(taxAmountUsd) || 0)) * 100) / 100;
+    const safeTotal = Math.round((safeSubtotal + safeTax) * 100) / 100;
+    const orderId = `TEST-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    res.json({
+      ok: true,
+      orderId,
+      captureId: `TEST-CAP-${Date.now()}`,
+      productId: String(productId || productSlug || "asset").slice(0, 80),
+      productSlug: String(productSlug || "asset").slice(0, 80),
+      productName: String(productName || "3D Product").slice(0, 140),
+      subtotalUsd: safeSubtotal,
+      taxAmountUsd: safeTax,
+      totalUsd: safeTotal,
+      currency: "USD",
+      buyerName: String(buyerName || "Yosif (Test Mode)").trim().slice(0, 120) || "Yosif (Test Mode)",
+      buyerEmail: ALLOWED_TEST_BYPASS_EMAIL,
+      paymentMethod: "Studio Test Bypass (QA)",
+      paidAtMs: Date.now()
+    });
+  });
+  app.get("/api/products/drive-proxy/:fileId", async (req, res) => {
+    const fileId = String(req.params.fileId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{10,128}$/.test(fileId)) {
+      res.status(400).json({ ok: false, error: "Invalid Google Drive file ID." });
+      return;
+    }
+    const wantDownload = req.query.download === "1";
+    const customName = typeof req.query.filename === "string" && /^[a-zA-Z0-9._ -]{1,120}$/.test(req.query.filename) ? req.query.filename : `${fileId}.glb`;
+    const candidateUrls = [
+      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`,
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=t`
+    ];
+    for (const url of candidateUrls) {
+      try {
+        const upstream = await fetch(url, { redirect: "follow" });
+        if (!upstream.ok) continue;
+        const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+        if (contentType.includes("text/html")) continue;
+        const arrayBuf = await upstream.arrayBuffer();
+        const buf = Buffer.from(arrayBuf);
+        res.setHeader("Content-Type", contentType);
+        res.setHeader("Content-Length", String(buf.length));
+        res.setHeader("Cache-Control", "public, max-age=1800");
+        if (wantDownload) {
+          res.setHeader("Content-Disposition", `attachment; filename="${customName}"`);
+        }
+        res.send(buf);
+        return;
+      } catch {
+      }
+    }
+    res.status(502).json({
+      ok: false,
+      error: 'Could not stream file from Google Drive. Ensure the Drive file is shared with "Anyone with the link".'
+    });
+  });
+  app.post("/api/paypal/create-product-order", async (req, res) => {
+    const {
+      productId,
+      productSlug,
+      productName,
+      subtotalUsd,
+      taxAmountUsd,
+      buyerName,
+      buyerEmail
+    } = req.body || {};
+    const safeSubtotal = Math.round(Math.max(0, Math.min(1e5, Number(subtotalUsd) || 0)) * 100) / 100;
+    const safeTax = Math.round(Math.max(0, Math.min(5e4, Number(taxAmountUsd) || 0)) * 100) / 100;
+    const safeTotal = Math.round((safeSubtotal + safeTax) * 100) / 100;
+    if (!productName || safeTotal <= 0) {
+      res.status(400).json({ ok: false, error: "Valid product name and positive total amount are required." });
+      return;
+    }
+    const paypalAuth = await getPayPalAuth();
+    if (!paypalAuth) {
+      res.status(500).json({
+        ok: false,
+        error: "Unable to authenticate with PayPal Live API. Please verify PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET."
+      });
+      return;
+    }
+    try {
+      const cleanName = String(productName).trim().slice(0, 120);
+      const orderRes = await fetch(`${paypalAuth.apiBase}/v2/checkout/orders`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${paypalAuth.accessToken}`,
+          "Content-Type": "application/json",
+          Prefer: "return=representation"
+        },
+        body: JSON.stringify({
+          intent: "CAPTURE",
+          purchase_units: [
+            {
+              reference_id: `PROD-${String(productSlug || productId || "3D").slice(0, 32)}-${Date.now()}`.slice(0, 64),
+              description: `3D Model Delivery: ${cleanName}`.slice(0, 127),
+              amount: {
+                currency_code: "USD",
+                value: safeTotal.toFixed(2),
+                breakdown: {
+                  item_total: {
+                    currency_code: "USD",
+                    value: safeSubtotal.toFixed(2)
+                  },
+                  tax_total: {
+                    currency_code: "USD",
+                    value: safeTax.toFixed(2)
+                  }
+                }
+              },
+              items: [
+                {
+                  name: cleanName,
+                  quantity: "1",
+                  category: "DIGITAL_GOODS",
+                  unit_amount: {
+                    currency_code: "USD",
+                    value: safeSubtotal.toFixed(2)
+                  },
+                  tax: {
+                    currency_code: "USD",
+                    value: safeTax.toFixed(2)
+                  }
+                }
+              ]
+            }
+          ],
+          application_context: {
+            brand_name: "3D Requests Studio",
+            user_action: "PAY_NOW",
+            shipping_preference: "NO_SHIPPING"
+          }
+        })
+      });
+      const orderData = await orderRes.json().catch(() => null);
+      if (!orderRes.ok || !orderData?.id) {
+        const detailMsg = orderData?.details?.[0]?.description || orderData?.message || `PayPal create-product-order failed (HTTP ${orderRes.status}).`;
+        res.status(orderRes.status || 500).json({ ok: false, error: detailMsg });
+        return;
+      }
+      res.json({
+        ok: true,
+        orderId: orderData.id,
+        status: orderData.status || "CREATED",
+        subtotalUsd: safeSubtotal,
+        taxAmountUsd: safeTax,
+        totalUsd: safeTotal,
+        currency: "USD",
+        buyerName: typeof buyerName === "string" ? buyerName.slice(0, 120) : "",
+        buyerEmail: typeof buyerEmail === "string" ? buyerEmail.slice(0, 160) : ""
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : "Network error creating PayPal product order."
+      });
+    }
+  });
+  app.post("/api/paypal/capture-product-order", async (req, res) => {
+    const { orderId, payerEmail, paymentMethod, subtotalUsd, taxAmountUsd, totalUsd } = req.body || {};
+    if (!orderId || typeof orderId !== "string" || !PAYPAL_ORDER_ID_RE.test(orderId)) {
+      res.status(400).json({ ok: false, error: "Missing or invalid PayPal orderId." });
+      return;
+    }
+    const paypalAuth = await getPayPalAuth();
+    if (!paypalAuth) {
+      res.status(500).json({
+        ok: false,
+        error: "Unable to authenticate with PayPal Live API to capture this order."
+      });
+      return;
+    }
+    try {
+      const capRes = await fetch(
+        `${paypalAuth.apiBase}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${paypalAuth.accessToken}`,
+            "Content-Type": "application/json",
+            Prefer: "return=representation"
+          },
+          body: "{}"
+        }
+      );
+      const capData = await capRes.json().catch(() => null);
+      if (!capRes.ok) {
+        res.status(capRes.status || 422).json({
+          ok: false,
+          error: capData?.details?.[0]?.description || capData?.message || `PayPal capture failed (HTTP ${capRes.status}).`
+        });
+        return;
+      }
+      const captureObj = capData?.purchase_units?.[0]?.payments?.captures?.[0];
+      const realCaptureId = captureObj?.id || capData?.id || `CAP-${Date.now()}`;
+      const capturedValue = Number(captureObj?.amount?.value);
+      res.json({
+        ok: true,
+        orderId,
+        captureId: realCaptureId,
+        status: capData?.status || "COMPLETED",
+        payerEmail: capData?.payer?.email_address || (typeof payerEmail === "string" ? payerEmail.slice(0, 160) : ""),
+        paymentMethod: paymentMethod || "PayPal Official Checkout",
+        subtotalUsd: Number(subtotalUsd) || 0,
+        taxAmountUsd: Number(taxAmountUsd) || 0,
+        totalUsd: Number.isFinite(capturedValue) ? capturedValue : Number(totalUsd) || 0,
+        currency: "USD",
+        paidAtMs: Date.now()
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : "Network error capturing PayPal order."
+      });
+    }
+  });
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -814,7 +1442,7 @@ async function startServer() {
       express.static(distPath, {
         maxAge: "7d",
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith(".html")) {
+          if (filePath.endsWith(".html") || filePath.endsWith("robots.txt") || filePath.endsWith("sitemap.xml")) {
             res.setHeader("Cache-Control", "no-cache");
           }
         }
@@ -824,6 +1452,9 @@ async function startServer() {
       if (req.path.startsWith("/api/")) {
         res.status(404).json({ ok: false, error: "API route not found." });
         return;
+      }
+      if (/^\/(crm|cms|admin|services)(\/|$)/i.test(req.path)) {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
       }
       res.sendFile(path.join(distPath, "index.html"), (err) => {
         if (err) next(err);

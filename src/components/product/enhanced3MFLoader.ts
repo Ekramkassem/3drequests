@@ -465,33 +465,43 @@ function parseSlicerEnhanced3MF(zip: Record<string, Uint8Array>): THREE.Group | 
   return rootGroup.children.length > 0 ? rootGroup : null;
 }
 
+function yieldToBrowserFrame(): Promise<void> {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+}
+
 /**
- * Loads a .3mf model with full color & PBR studio fidelity (just like .glb):
+ * Parses an already-downloaded .3mf ArrayBuffer with full color & PBR studio fidelity:
  * - Standard 3MF Base Materials, Color Groups, PBR Metallic Display Properties, and 2D Textures
  * - Bambu Studio / OrcaSlicer filament palettes, per-part extruders, p:path assemblies, and per-triangle paint_color
  * - PrusaSlicer filament palettes, volume extruders, and mmu_segmentation painting
  * - Automatic Z-up -> Y-up orientation and MeshStandardMaterial PBR upgrade
  */
-export async function loadEnhanced3MF(url: string): Promise<THREE.Group> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch 3MF model (${response.status})`);
-  }
-  const buffer = await response.arrayBuffer();
+export async function loadEnhanced3MFFromBuffer(
+  buffer: ArrayBuffer,
+  onStage?: (percent: number, stage: string) => void
+): Promise<THREE.Group> {
+  onStage?.(88, 'Extracting 3MF archive & filament palettes...');
+  await yieldToBrowserFrame();
 
   let parsedGroup: THREE.Group | null = null;
   try {
     const zip = unzipSync(new Uint8Array(buffer));
+    onStage?.(91, 'Decoding 3MF geometry & multi-color layers...');
+    await yieldToBrowserFrame();
     parsedGroup = parseSlicerEnhanced3MF(zip);
   } catch (err) {
     console.warn('[Enhanced3MF] Slicer multi-color parse fell back to ThreeMFLoader:', err);
   }
 
   if (!parsedGroup) {
+    onStage?.(92, 'Decoding standard 3MF materials...');
+    await yieldToBrowserFrame();
     const threeMfLoader = new ThreeMFLoader();
     parsedGroup = threeMfLoader.parse(buffer);
   }
 
+  onStage?.(95, 'Applying PBR studio lighting materials...');
+  await yieldToBrowserFrame();
   upgradeMaterialsToStudioPbr(parsedGroup);
 
   // 3MF spec is Z-up; rotate into Three.js Y-up so models stand upright like .GLB
@@ -499,4 +509,16 @@ export async function loadEnhanced3MF(url: string): Promise<THREE.Group> {
   parsedGroup.rotation.x = -Math.PI / 2;
   uprightWrapper.add(parsedGroup);
   return uprightWrapper;
+}
+
+export async function loadEnhanced3MF(
+  url: string,
+  onStage?: (percent: number, stage: string) => void
+): Promise<THREE.Group> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch 3MF model (${response.status})`);
+  }
+  const buffer = await response.arrayBuffer();
+  return loadEnhanced3MFFromBuffer(buffer, onStage);
 }

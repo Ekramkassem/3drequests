@@ -6,7 +6,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { loadEnhanced3MF } from './enhanced3MFLoader.ts';
+import { loadEnhanced3MFFromBuffer } from './enhanced3MFLoader.ts';
+import {
+  fetchArrayBufferWithProgress,
+  type ModelLoadProgressSnapshot,
+} from '../../utils/modelLoadProgress.ts';
 import {
   Camera,
   ChevronDown,
@@ -15,6 +19,7 @@ import {
   ChevronUp,
   Maximize2,
   Palette,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Sun,
@@ -31,14 +36,20 @@ export type LightingPresetId = 'studio' | 'warm' | 'dramatic' | 'high-key';
 
 export type CameraAngleId = 'hero' | 'front' | 'side' | 'back' | 'top' | 'detail';
 
+export type ViewerLoadState = 'idle' | 'loading' | 'ready' | 'error';
+
 interface Interactive3DModelViewerProps {
   modelUrl?: string | null;
+  fallbackDriveProxyUrl?: string | null;
   modelFormat?: ModelFormat3D;
   proceduralPreset?: ProceduralModelPreset;
   productName: string;
+  activeFileLabel?: string;
   versions?: ProductFileAsset[];
   activeVersionId?: string;
+  paused?: boolean;
   onSelectVersion?: (versionId: string) => void;
+  onLoadStateChange?: (state: ViewerLoadState, progress?: ModelLoadProgressSnapshot) => void;
   className?: string;
 }
 
@@ -150,14 +161,26 @@ type DockTab = 'angles' | 'colors' | 'lighting';
 const _targetCamPos = new THREE.Vector3();
 const _targetLookAt = new THREE.Vector3();
 
+const INITIAL_PROGRESS: ModelLoadProgressSnapshot = {
+  percent: 0,
+  stage: 'Preparing 3D stage...',
+  detail: 'Initializing WebGL viewport',
+  loadedBytes: 0,
+  totalBytes: 0,
+};
+
 export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> = ({
   modelUrl,
+  fallbackDriveProxyUrl = null,
   modelFormat = 'glb',
   proceduralPreset = 'mecha-helm',
   productName,
+  activeFileLabel,
   versions = [],
   activeVersionId,
+  paused = false,
   onSelectVersion,
+  onLoadStateChange,
   className = '',
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -169,10 +192,19 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
   const [customColorHex, setCustomColorHex] = useState<string>('#fe1e34');
   const [activeLighting, setActiveLighting] = useState<LightingPresetId>('studio');
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
-  const [loadingState, setLoadingState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadingState, setLoadingState] = useState<ViewerLoadState>(paused ? 'idle' : 'loading');
+  const [loadProgress, setLoadProgress] = useState<ModelLoadProgressSnapshot>(INITIAL_PROGRESS);
   const [loadNotice, setLoadNotice] = useState<string>('');
+  const [retryCounter, setRetryCounter] = useState<number>(0);
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
   const [hasInteracted, setHasInteracted] = useState<boolean>(false);
+
+  const onLoadStateChangeRef = useRef(onLoadStateChange);
+  onLoadStateChangeRef.current = onLoadStateChange;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef<number>(0);
 
   // Imperative bridge ref so React HUD changes never rebuild the WebGLRenderer
   const engineRef = useRef<{
@@ -182,14 +214,27 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     setAutoRotate: (enabled: boolean) => void;
     loadSubject: (
       url: string | null | undefined,
+      fallbackUrl: string | null | undefined,
       format: ModelFormat3D,
-      preset: ProceduralModelPreset
+      preset: ProceduralModelPreset,
+      isPaused: boolean
     ) => Promise<void>;
     requestRender: () => void;
   } | null>(null);
 
   const colorRef = useRef(activeColorHex);
   colorRef.current = activeColorHex;
+
+  const updateProgressState = (
+    nextState: ViewerLoadState,
+    snap?: ModelLoadProgressSnapshot
+  ) => {
+    setLoadingState(nextState);
+    if (snap) {
+      setLoadProgress(snap);
+    }
+    onLoadStateChangeRef.current?.(nextState, snap);
+  };
 
   // Keyboard shortcut H to toggle Cinema / Zen Mode
   useEffect(() => {
@@ -513,31 +558,134 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
       requestRender();
     }
 
+    const yieldFrame = () => new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+
     async function loadSubject(
       url: string | null | undefined,
+      fallbackUrl: string | null | undefined,
       format: ModelFormat3D,
-      preset: ProceduralModelPreset
+      preset: ProceduralModelPreset,
+      isPaused: boolean
     ) {
-      setLoadingState('loading');
+      abortControllerRef.current?.abort();
+      const seq = ++loadSeqRef.current;
+
+      if (isPaused) {
+        updateProgressState('idle', {
+          percent: 0,
+          stage: 'Select a version to begin',
+          detail: 'Waiting for version choice',
+          loadedBytes: 0,
+          totalBytes: 0,
+        });
+        return;
+      }
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       setLoadNotice('');
+      updateProgressState('loading', {
+        percent: 5,
+        stage: 'Preparing 3D asset...',
+        detail: 'Initializing loader',
+        loadedBytes: 0,
+        totalBytes: 0,
+      });
 
       if (!url || format === 'zip') {
+        updateProgressState('loading', {
+          percent: 42,
+          stage: 'Building studio 3D showcase...',
+          detail: '58% remaining',
+          loadedBytes: 0,
+          totalBytes: 0,
+        });
+        await yieldFrame();
+        if (isDisposed || seq !== loadSeqRef.current) return;
+
+        updateProgressState('loading', {
+          percent: 86,
+          stage: 'Compiling studio shaders & lighting...',
+          detail: '14% remaining',
+          loadedBytes: 0,
+          totalBytes: 0,
+        });
+        await yieldFrame();
+        if (isDisposed || seq !== loadSeqRef.current) return;
+
         const proc = buildProceduralShowcaseModel(preset, brushedBumpTex);
         setModelObject(proc);
-        setLoadingState('ready');
+        updateProgressState('ready', {
+          percent: 100,
+          stage: '3D Model Ready',
+          detail: 'Interactive inspection unlocked',
+          loadedBytes: 0,
+          totalBytes: 0,
+        });
         if (format === 'zip' && url) {
           setLoadNotice('ZIP delivery bundle attached · Displaying interactive studio preview');
         }
         return;
       }
 
+      const candidateUrls = [url];
+      if (fallbackUrl && fallbackUrl !== url) {
+        candidateUrls.push(fallbackUrl);
+      }
+
+      let downloadedBuffer: ArrayBuffer | null = null;
+      let resolvedUrl = url;
+      let lastStreamErr: unknown = null;
+
       try {
+        for (let i = 0; i < candidateUrls.length; i += 1) {
+          const targetUrl = candidateUrls[i];
+          try {
+            downloadedBuffer = await fetchArrayBufferWithProgress(targetUrl, {
+              signal: controller.signal,
+              retries: 2,
+              timeoutMs: 45000,
+              onProgress: (snap) => {
+                if (isDisposed || seq !== loadSeqRef.current) return;
+                updateProgressState('loading', snap);
+              },
+            });
+            resolvedUrl = targetUrl;
+            break;
+          } catch (attemptErr) {
+            if (controller.signal.aborted || seq !== loadSeqRef.current) return;
+            lastStreamErr = attemptErr;
+          }
+        }
+
+        if (!downloadedBuffer) {
+          throw lastStreamErr instanceof Error
+            ? lastStreamErr
+            : new Error('Unable to download external 3D asset');
+        }
+
+        if (isDisposed || seq !== loadSeqRef.current) return;
+
+        const resourcePath = resolvedUrl.includes('/')
+          ? resolvedUrl.slice(0, resolvedUrl.lastIndexOf('/') + 1)
+          : '';
+        const totalSize = downloadedBuffer.byteLength;
+
+        updateProgressState('loading', {
+          percent: 88,
+          stage: `Parsing .${format.toUpperCase()} geometry...`,
+          detail: '12% remaining · Finalizing mesh',
+          loadedBytes: totalSize,
+          totalBytes: totalSize,
+        });
+        await yieldFrame();
+        if (isDisposed || seq !== loadSeqRef.current) return;
+
         let loadedObj: THREE.Object3D;
         if (format === 'stl') {
           const stlLoader = new STLLoader();
-          const geometry = await new Promise<THREE.BufferGeometry>((resolve, reject) => {
-            stlLoader.load(url, resolve, undefined, reject);
-          });
+          const geometry = stlLoader.parse(downloadedBuffer);
           geometry.computeVertexNormals();
           const mat = new THREE.MeshPhysicalMaterial({
             color: new THREE.Color('#cfd5df'),
@@ -547,36 +695,63 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
           });
           loadedObj = new THREE.Mesh(geometry, mat);
         } else if (format === '3mf') {
-          loadedObj = await loadEnhanced3MF(url);
+          loadedObj = await loadEnhanced3MFFromBuffer(downloadedBuffer, (pct, stageText) => {
+            if (isDisposed || seq !== loadSeqRef.current) return;
+            const remaining = Math.max(1, 100 - pct);
+            updateProgressState('loading', {
+              percent: pct,
+              stage: stageText,
+              detail: `${remaining}% remaining · Applying multi-color layers`,
+              loadedBytes: totalSize,
+              totalBytes: totalSize,
+            });
+          });
         } else if (format === 'obj') {
           const objLoader = new OBJLoader();
-          loadedObj = await new Promise<THREE.Group>((resolve, reject) => {
-            objLoader.load(url, resolve, undefined, reject);
-          });
+          loadedObj = objLoader.parse(new TextDecoder().decode(downloadedBuffer));
         } else if (format === 'fbx') {
           const fbxLoader = new FBXLoader();
-          loadedObj = await new Promise<THREE.Group>((resolve, reject) => {
-            fbxLoader.load(url, resolve, undefined, reject);
-          });
+          loadedObj = fbxLoader.parse(downloadedBuffer, resourcePath);
         } else {
           const gltfLoader = new GLTFLoader();
-          const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-            gltfLoader.load(url, resolve, undefined, reject);
-          });
+          const gltf = await gltfLoader.parseAsync(downloadedBuffer, resourcePath);
           loadedObj = gltf.scene;
         }
 
-        if (isDisposed) return;
+        if (isDisposed || seq !== loadSeqRef.current) return;
+
+        updateProgressState('loading', {
+          percent: 97,
+          stage: 'Preparing WebGL lighting & shadows...',
+          detail: '3% remaining · Compiling shaders',
+          loadedBytes: totalSize,
+          totalBytes: totalSize,
+        });
+        await yieldFrame();
+        if (isDisposed || seq !== loadSeqRef.current) return;
+
         setModelObject(loadedObj);
-        setLoadingState('ready');
+        updateProgressState('ready', {
+          percent: 100,
+          stage: '3D Model Ready',
+          detail: 'Interactive inspection unlocked',
+          loadedBytes: totalSize,
+          totalBytes: totalSize,
+        });
       } catch (err) {
-        if (isDisposed) return;
+        if (isDisposed || controller.signal.aborted || seq !== loadSeqRef.current) return;
         console.warn('[3D Viewer] Falling back to studio preview mesh:', err);
         const fallback = buildProceduralShowcaseModel(preset, brushedBumpTex);
         setModelObject(fallback);
-        setLoadingState('ready');
+        updateProgressState('ready', {
+          percent: 100,
+          stage: 'Studio Fallback Ready',
+          detail: 'Could not reach external file; studio preview active',
+          loadedBytes: 0,
+          totalBytes: 0,
+        });
         setLoadNotice(
-          'External 3D file could not stream (check Drive public sharing) · Showing studio preview'
+          'External 3D file could not stream right now · Showing studio preview'
         );
       }
     }
@@ -617,11 +792,18 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
       requestRender,
     };
 
-    // Initial load
-    loadSubject(modelUrl, modelFormat, proceduralPreset);
+    // Initial load (respects paused prop so modal stays 100% responsive)
+    loadSubject(
+      modelUrl,
+      fallbackDriveProxyUrl,
+      modelFormat,
+      proceduralPreset,
+      pausedRef.current
+    );
 
     return () => {
       isDisposed = true;
+      abortControllerRef.current?.abort();
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
       resizeObserver.disconnect();
@@ -643,19 +825,25 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     };
   }, []);
 
-  // Reload model only when source URL / format / preset changes
+  // Reload model only when source URL / format / preset / paused / retry changes
   const prevSourceKeyRef = useRef<string>('');
   useEffect(() => {
-    const key = `${modelUrl || ''}::${modelFormat}::${proceduralPreset}`;
+    const key = `${modelUrl || ''}::${fallbackDriveProxyUrl || ''}::${modelFormat}::${proceduralPreset}::${paused ? 'paused' : 'active'}::${retryCounter}`;
     if (!prevSourceKeyRef.current) {
       prevSourceKeyRef.current = key;
       return;
     }
     if (prevSourceKeyRef.current !== key) {
       prevSourceKeyRef.current = key;
-      engineRef.current?.loadSubject(modelUrl, modelFormat, proceduralPreset);
+      engineRef.current?.loadSubject(
+        modelUrl,
+        fallbackDriveProxyUrl,
+        modelFormat,
+        proceduralPreset,
+        paused
+      );
     }
-  }, [modelUrl, modelFormat, proceduralPreset]);
+  }, [modelUrl, fallbackDriveProxyUrl, modelFormat, proceduralPreset, paused, retryCounter]);
 
   const handleSelectColor = (hex: string) => {
     soundFX.playSelect();
@@ -798,17 +986,68 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
         </div>
       )}
 
-      {/* Loading / Fallback Notice */}
+      {/* Loading Progress & Remaining Overlay (Target: div:nth-of-type(4) inside viewport) */}
       {loadingState === 'loading' && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0c0d10]/85 gap-3">
-          <div className="w-8 h-8 rounded-full border-2 border-white/15 border-t-[#fe1e34] animate-spin" />
-          <span className="text-xs font-mono text-[#c9c7d1]">Loading 3D Geometry...</span>
+        <div
+          data-testid="product-3d-loading-overlay"
+          className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0c0d10]/88 px-6"
+        >
+          <div className="w-full max-w-sm rounded-[16px] bg-[#121218]/96 border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.75)] p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-5 h-5 rounded-full border-2 border-white/15 border-t-[#fe1e34] animate-spin shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#fcfcfc] truncate">
+                    {activeFileLabel || productName}
+                  </p>
+                  <p className="text-[11px] font-mono text-[#a6a3b5] truncate">
+                    {loadProgress.stage}
+                  </p>
+                </div>
+              </div>
+              <span
+                data-testid="product-3d-progress-percent"
+                className="font-mono text-sm font-bold tabular-nums text-[#22d3ee] shrink-0"
+              >
+                {loadProgress.percent}%
+              </span>
+            </div>
+
+            <div
+              role="progressbar"
+              aria-label="3D model loading progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={loadProgress.percent}
+              className="h-2.5 w-full rounded-full bg-[#09090d] border border-white/10 overflow-hidden"
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#fe1e34] via-[#ff4b5c] to-[#22d3ee] transition-[width] duration-200 ease-out"
+                style={{ width: `${Math.max(4, loadProgress.percent)}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#9b98a6] tabular-nums">
+              <span className="truncate">{loadProgress.detail}</span>
+              <span className="shrink-0 text-[#c9c7d1]">
+                {Math.max(0, 100 - loadProgress.percent)}% left
+              </span>
+            </div>
+          </div>
         </div>
       )}
 
       {loadNotice && (
-        <div className="absolute top-14 left-4 z-10 max-w-md px-3 py-1.5 rounded-[8px] bg-[#16141a]/95 border border-amber-400/35 text-[11px] font-mono text-amber-200">
-          {loadNotice}
+        <div className="absolute top-14 left-4 z-20 max-w-md flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] bg-[#16141a]/95 border border-amber-400/35 text-[11px] font-mono text-amber-200">
+          <span className="truncate">{loadNotice}</span>
+          <button
+            type="button"
+            onClick={() => setRetryCounter((c) => c + 1)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-amber-400/15 hover:bg-amber-400/25 text-amber-100 shrink-0 cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Retry</span>
+          </button>
         </div>
       )}
 

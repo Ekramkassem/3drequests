@@ -13,6 +13,11 @@ import {
   formatClientRequestEmail,
   sanitizeImageAttachmentDataUrl,
 } from './src/utils/gmailService.ts';
+import {
+  extractDriveConfirmDownloadUrl,
+  extractPayPalApprovalUrl,
+  sanitizeSafeReturnOrigin,
+} from './src/utils/driveProxyHelpers.ts';
 import type { ClientRequestRecord } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1230,6 +1235,15 @@ async function startServer() {
     });
   });
 
+  const STUDIO_DRIVE_CACHE_DIR = path.join(__dirname, '.studio-drive-cache');
+  try {
+    if (!fs.existsSync(STUDIO_DRIVE_CACHE_DIR)) {
+      fs.mkdirSync(STUDIO_DRIVE_CACHE_DIR, { recursive: true });
+    }
+  } catch {
+    // Non-fatal on read-only environments
+  }
+
   // CORS-safe Google Drive public file streaming proxy for Three.js 3D preview & direct download
   app.get('/api/products/drive-proxy/:fileId', async (req, res) => {
     const fileId = String(req.params.fileId || '').trim();
@@ -1244,6 +1258,34 @@ async function startServer() {
         ? req.query.filename
         : `${fileId}.glb`;
 
+    const cacheBaseDir = path.resolve(STUDIO_DRIVE_CACHE_DIR);
+    const cacheTargetPath = path.resolve(cacheBaseDir, `${fileId}.bin`);
+    if (
+      cacheTargetPath.startsWith(cacheBaseDir + path.sep) &&
+      fs.existsSync(cacheTargetPath)
+    ) {
+      try {
+        const stat = fs.statSync(cacheTargetPath);
+        if (stat.isFile() && stat.size > 0) {
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('Cache-Control', 'public, max-age=1800');
+          if (wantDownload) {
+            res.setHeader('Content-Disposition', `attachment; filename="${customName}"`);
+          }
+          res.sendFile(cacheTargetPath);
+          return;
+        }
+      } catch {
+        // Ignore stale cache errors and fetch fresh upstream
+      }
+    }
+
+    const browserHeaders: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      Accept: '*/*',
+    };
+
     const candidateUrls = [
       `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`,
       `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=t`,
@@ -1251,21 +1293,133 @@ async function startServer() {
 
     for (const url of candidateUrls) {
       try {
-        const upstream = await fetch(url, { redirect: 'follow' });
+        let upstream = await fetch(url, { redirect: 'follow', headers: browserHeaders });
         if (!upstream.ok) continue;
-        const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
-        // Skip HTML interstitial responses
-        if (contentType.includes('text/html')) continue;
 
-        const arrayBuf = await upstream.arrayBuffer();
-        const buf = Buffer.from(arrayBuf);
-        res.setHeader('Content-Type', contentType);
-        res.setHeader('Content-Length', String(buf.length));
+        let contentType = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+
+        // Handle Google Drive virus-scan / large-file HTML confirmation interstitial automatically
+        if (contentType.includes('text/html')) {
+          const htmlText = await upstream.text();
+          const confirmedUrl = extractDriveConfirmDownloadUrl(htmlText, fileId);
+          if (!confirmedUrl) continue;
+
+          const setCookieHeader = upstream.headers.get('set-cookie');
+          const retryHeaders: Record<string, string> = { ...browserHeaders };
+          if (setCookieHeader) {
+            retryHeaders.Cookie = setCookieHeader
+              .split(/,(?=[^;]+=)/)
+              .map((cookiePart) => cookiePart.split(';')[0].trim())
+              .filter(Boolean)
+              .join('; ');
+          }
+
+          upstream = await fetch(confirmedUrl, { redirect: 'follow', headers: retryHeaders });
+          if (!upstream.ok) continue;
+          contentType = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+          if (contentType.includes('text/html')) continue;
+        }
+
+        const upstreamLen = upstream.headers.get('content-length');
+        res.setHeader('Content-Type', contentType || 'application/octet-stream');
         res.setHeader('Cache-Control', 'public, max-age=1800');
+        res.setHeader('Accept-Ranges', 'bytes');
+        if (upstreamLen && /^\d+$/.test(upstreamLen)) {
+          res.setHeader('Content-Length', upstreamLen);
+        }
         if (wantDownload) {
           res.setHeader('Content-Disposition', `attachment; filename="${customName}"`);
         }
-        res.send(buf);
+
+        if (!upstream.body || typeof upstream.body.getReader !== 'function') {
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          if (!upstreamLen) res.setHeader('Content-Length', String(buf.length));
+          if (buf.length > 0 && buf.length <= 120 * 1024 * 1024 && cacheTargetPath.startsWith(cacheBaseDir + path.sep)) {
+            try {
+              fs.writeFileSync(cacheTargetPath, buf);
+            } catch {
+              // Ignore non-fatal cache write error
+            }
+          }
+          res.send(buf);
+          return;
+        }
+
+        const reader = upstream.body.getReader();
+        const tmpPath = `${cacheTargetPath}.${Date.now()}.tmp`;
+        let tmpStream: fs.WriteStream | null = null;
+        let streamedBytes = 0;
+        let cacheAborted = false;
+        const MAX_CACHE_BYTES = 120 * 1024 * 1024;
+
+        try {
+          if (cacheTargetPath.startsWith(cacheBaseDir + path.sep)) {
+            if (!fs.existsSync(cacheBaseDir)) {
+              fs.mkdirSync(cacheBaseDir, { recursive: true });
+            }
+            tmpStream = fs.createWriteStream(tmpPath);
+            tmpStream.on('error', () => {
+              cacheAborted = true;
+            });
+          }
+        } catch {
+          cacheAborted = true;
+        }
+
+        req.on('close', () => {
+          if (!res.writableEnded) {
+            cacheAborted = true;
+            reader.cancel().catch(() => {});
+          }
+        });
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            streamedBytes += value.byteLength;
+            const bufChunk = Buffer.from(value);
+            if (!res.destroyed) {
+              res.write(bufChunk);
+            }
+            if (tmpStream && !cacheAborted) {
+              if (streamedBytes <= MAX_CACHE_BYTES) {
+                tmpStream.write(bufChunk);
+              } else {
+                cacheAborted = true;
+                tmpStream.destroy();
+                try {
+                  if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+                } catch {
+                  // Ignore cleanup error
+                }
+              }
+            }
+          }
+        }
+
+        if (tmpStream) {
+          if (!cacheAborted && streamedBytes > 0) {
+            tmpStream.end(() => {
+              try {
+                if (fs.existsSync(tmpPath)) {
+                  fs.renameSync(tmpPath, cacheTargetPath);
+                }
+              } catch {
+                // Ignore rename failure
+              }
+            });
+          } else {
+            tmpStream.destroy();
+            try {
+              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+            } catch {
+              // Ignore cleanup error
+            }
+          }
+        }
+
+        res.end();
         return;
       } catch {
         // Try next candidate URL
@@ -1279,7 +1433,7 @@ async function startServer() {
     });
   });
 
-  // Dynamic PayPal Order creation for any CRM 3D Product (with exact subtotal + tax)
+  // Dynamic PayPal Order creation for any CRM 3D Product (with exact subtotal + tax + hosted approvalUrl)
   app.post('/api/paypal/create-product-order', async (req, res) => {
     const {
       productId,
@@ -1289,6 +1443,7 @@ async function startServer() {
       taxAmountUsd,
       buyerName,
       buyerEmail,
+      originUrl,
     } = (req.body || {}) as {
       productId?: string;
       productSlug?: string;
@@ -1297,6 +1452,7 @@ async function startServer() {
       taxAmountUsd?: number;
       buyerName?: string;
       buyerEmail?: string;
+      originUrl?: string;
     };
 
     const safeSubtotal = Math.round(Math.max(0, Math.min(100000, Number(subtotalUsd) || 0)) * 100) / 100;
@@ -1317,6 +1473,15 @@ async function startServer() {
       return;
     }
 
+    const cleanSlug =
+      String(productSlug || productId || 'asset')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 80) || 'asset';
+    const requestFallbackOrigin = `${req.protocol}://${req.get('host') || '3drequests.com'}`;
+    const safeOrigin = sanitizeSafeReturnOrigin(originUrl, requestFallbackOrigin);
+    const returnUrl = `${safeOrigin}/?pp_capture=1&slug=${encodeURIComponent(cleanSlug)}#download/${encodeURIComponent(cleanSlug)}?pp_capture=1`;
+    const cancelUrl = `${safeOrigin}/#product/${encodeURIComponent(cleanSlug)}`;
+
     try {
       const cleanName = String(productName).trim().slice(0, 120);
       const orderRes = await fetch(`${paypalAuth.apiBase}/v2/checkout/orders`, {
@@ -1330,7 +1495,7 @@ async function startServer() {
           intent: 'CAPTURE',
           purchase_units: [
             {
-              reference_id: `PROD-${String(productSlug || productId || '3D').slice(0, 32)}-${Date.now()}`.slice(0, 64),
+              reference_id: `PROD-${cleanSlug.slice(0, 32)}-${Date.now()}`.slice(0, 64),
               description: `3D Model Delivery: ${cleanName}`.slice(0, 127),
               amount: {
                 currency_code: 'USD',
@@ -1367,6 +1532,8 @@ async function startServer() {
             brand_name: '3D Requests Studio',
             user_action: 'PAY_NOW',
             shipping_preference: 'NO_SHIPPING',
+            return_url: returnUrl,
+            cancel_url: cancelUrl,
           },
         }),
       });
@@ -1375,6 +1542,7 @@ async function startServer() {
         id?: string;
         status?: string;
         message?: string;
+        links?: { href?: string; rel?: string; method?: string }[];
         details?: { issue?: string; description?: string }[];
       } | null;
 
@@ -1387,10 +1555,13 @@ async function startServer() {
         return;
       }
 
+      const approvalUrl = extractPayPalApprovalUrl(orderData.links);
+
       res.json({
         ok: true,
         orderId: orderData.id,
         status: orderData.status || 'CREATED',
+        approvalUrl,
         subtotalUsd: safeSubtotal,
         taxAmountUsd: safeTax,
         totalUsd: safeTotal,

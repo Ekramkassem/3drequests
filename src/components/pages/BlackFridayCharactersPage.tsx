@@ -1054,6 +1054,9 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
     finalizeCommissionOrder,
   ]);
 
+  const activeBfPaypalRef = useRef<PayPalJsButtonsInstance | null>(null);
+  const bfRenderGenRef = useRef<number>(0);
+
   // Render official PayPal JS SDK Buttons ONCE when the checkout modal opens
   useEffect(() => {
     if (!paypalModalOpen || !paypalSdkReady || !window.paypal?.Buttons) {
@@ -1062,116 +1065,128 @@ export const BlackFridayCharactersPage: React.FC<BlackFridayCharactersPageProps>
     const container = paypalButtonsContainerRef.current;
     if (!container) return;
 
-    container.innerHTML = '';
+    const generation = ++bfRenderGenRef.current;
+    let cancelled = false;
 
-    let buttonsInstance: PayPalJsButtonsInstance | null = null;
-    try {
-      buttonsInstance = window.paypal.Buttons({
-        style: {
-          layout: 'vertical',
-          color: 'gold',
-          shape: 'rect',
-          label: 'pay',
-          height: 45,
-        },
-        createOrder: async () => {
-          const ctx = checkoutPayloadRef.current;
-          const activePreset =
-            CHARACTER_DELIVERABLE_PRESETS.find((p) => p.id === ctx.selectedPresetId) ||
-            CHARACTER_DELIVERABLE_PRESETS[0];
+    const mount = async () => {
+      const prev = activeBfPaypalRef.current;
+      activeBfPaypalRef.current = null;
+      if (prev?.close) {
+        await prev.close().catch(() => {});
+      }
+      if (cancelled || generation !== bfRenderGenRef.current || !window.paypal?.Buttons) return;
 
-          setCheckoutError('');
-          try {
-            const res = await fetch('/api/paypal/create-order', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                promoCode: ctx.appliedPromo || '',
-                characterIdea: ctx.characterIdea.trim(),
-                deliverableStyle: activePreset.title,
-                buyerName: ctx.clientName.trim(),
-                buyerEmail: ctx.clientEmail.trim(),
-              }),
-            });
-            const data = await res.json();
-            if (!res.ok || !data?.ok || !data?.orderId) {
-              throw new Error(data?.error || 'Could not initialize PayPal order.');
+      container.innerHTML = '';
+
+      try {
+        const buttonsInstance = window.paypal.Buttons({
+          style: {
+            layout: 'vertical',
+            color: 'gold',
+            shape: 'rect',
+            label: 'pay',
+            height: 45,
+          },
+          createOrder: async () => {
+            const ctx = checkoutPayloadRef.current;
+            const activePreset =
+              CHARACTER_DELIVERABLE_PRESETS.find((p) => p.id === ctx.selectedPresetId) ||
+              CHARACTER_DELIVERABLE_PRESETS[0];
+
+            setCheckoutError('');
+            try {
+              const res = await fetch('/api/paypal/create-order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  promoCode: ctx.appliedPromo || '',
+                  characterIdea: ctx.characterIdea.trim(),
+                  deliverableStyle: activePreset.title,
+                  buyerName: ctx.clientName.trim(),
+                  buyerEmail: ctx.clientEmail.trim(),
+                }),
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.ok || !data?.orderId) {
+                throw new Error(data?.error || 'Could not initialize PayPal order.');
+              }
+              latestOrderIdRef.current = data.orderId;
+              setActiveOrderId(data.orderId);
+              return data.orderId as string;
+            } catch (err) {
+              const msg =
+                err instanceof Error ? err.message : 'Failed to create PayPal order.';
+              setCheckoutError(msg);
+              throw err;
             }
-            latestOrderIdRef.current = data.orderId;
-            setActiveOrderId(data.orderId);
-            return data.orderId as string;
-          } catch (err) {
-            const msg =
-              err instanceof Error ? err.message : 'Failed to create PayPal order.';
-            setCheckoutError(msg);
-            throw err;
-          }
-        },
-        onApprove: async (data: { orderID?: string; paymentSource?: string }) => {
-          const ctx = checkoutPayloadRef.current;
-          const approvedOrderId = data.orderID || latestOrderIdRef.current;
-          setIsCapturingOrder(true);
-          setCheckoutError('');
-          try {
-            const capRes = await fetch('/api/paypal/capture-order', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                orderId: approvedOrderId,
-                promoCode: ctx.appliedPromo || '',
-                payerEmail: ctx.clientEmail.trim(),
-                paymentMethod:
+          },
+          onApprove: async (data: { orderID?: string; paymentSource?: string }) => {
+            const ctx = checkoutPayloadRef.current;
+            const approvedOrderId = data.orderID || latestOrderIdRef.current;
+            setIsCapturingOrder(true);
+            setCheckoutError('');
+            try {
+              const capRes = await fetch('/api/paypal/capture-order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  orderId: approvedOrderId,
+                  promoCode: ctx.appliedPromo || '',
+                  payerEmail: ctx.clientEmail.trim(),
+                  paymentMethod:
+                    data.paymentSource === 'card'
+                      ? 'PayPal Debit or Credit Card'
+                      : 'PayPal Official Checkout',
+                }),
+              });
+              const capData = await capRes.json();
+              if (!capRes.ok || !capData?.ok) {
+                throw new Error(
+                  capData?.error || 'PayPal could not complete payment capture.'
+                );
+              }
+
+              await ctx.finalizeCommissionOrder({
+                orderId: capData.orderId || approvedOrderId,
+                captureId: capData.captureId,
+                paidAmount: capData.amount ?? ctx.activePrice,
+                paymentMethodLabel:
                   data.paymentSource === 'card'
                     ? 'PayPal Debit or Credit Card'
                     : 'PayPal Official Checkout',
-              }),
-            });
-            const capData = await capRes.json();
-            if (!capRes.ok || !capData?.ok) {
-              throw new Error(
-                capData?.error || 'PayPal could not complete payment capture.'
+                paidAtMs: capData.paidAtMs || Date.now(),
+              });
+            } catch (err) {
+              setCheckoutError(
+                err instanceof Error
+                  ? err.message
+                  : 'Payment capture could not be completed. Please try again.'
               );
+            } finally {
+              setIsCapturingOrder(false);
             }
-
-            await ctx.finalizeCommissionOrder({
-              orderId: capData.orderId || approvedOrderId,
-              captureId: capData.captureId,
-              paidAmount: capData.amount ?? ctx.activePrice,
-              paymentMethodLabel:
-                data.paymentSource === 'card'
-                  ? 'PayPal Debit or Credit Card'
-                  : 'PayPal Official Checkout',
-              paidAtMs: capData.paidAtMs || Date.now(),
-            });
-          } catch (err) {
+          },
+          onError: (err: unknown) => {
+            const rawMsg = err instanceof Error ? err.message : String(err || '');
             setCheckoutError(
-              err instanceof Error
-                ? err.message
-                : 'Payment capture could not be completed. Please try again.'
+              rawMsg || 'PayPal checkout could not be completed. Please try again.'
             );
-          } finally {
-            setIsCapturingOrder(false);
-          }
-        },
-        onError: (err: unknown) => {
-          const rawMsg = err instanceof Error ? err.message : String(err || '');
-          setCheckoutError(
-            rawMsg || 'PayPal checkout could not be completed. Please try again.'
-          );
-        },
-      });
+          },
+        });
 
-      if (buttonsInstance && container) {
-        buttonsInstance.render(container).catch(() => {});
+        if (buttonsInstance && container) {
+          activeBfPaypalRef.current = buttonsInstance;
+          await buttonsInstance.render(container);
+        }
+      } catch {
+        // Handled by SDK error state
       }
-    } catch {
-      // Handled by SDK error state
-    }
+    };
+
+    mount();
 
     return () => {
-      if (buttonsInstance?.close) {
-        buttonsInstance.close().catch(() => {});
-      }
+      cancelled = true;
     };
   }, [paypalModalOpen, paypalSdkReady]);
 

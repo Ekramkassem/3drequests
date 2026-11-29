@@ -358,6 +358,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     const uploadedAssets: ProductFileAsset[] = [];
 
     try {
+      let firstWarning: string | undefined;
       for (let i = 0; i < filesToUpload.length; i += 1) {
         const file = filesToUpload[i];
         const prefix = filesToUpload.length > 1 ? `[${i + 1}/${filesToUpload.length}] ` : '';
@@ -368,6 +369,9 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
           setUploadProgress(pct);
           setUploadStage(`${prefix}${stage}`);
         });
+        if (result.shareWarning && !firstWarning) {
+          firstWarning = result.shareWarning;
+        }
 
         const format = detect3DModelFormat(result.fileName);
         uploadedAssets.push({
@@ -394,12 +398,16 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
       });
 
       soundFX.playPowerup(true);
-      onToast(
-        'success',
-        uploadedAssets.length > 1
-          ? `Uploaded ${uploadedAssets.length} 3D files to Google Drive for preview & delivery.`
-          : `Uploaded "${uploadedAssets[0].fileName}" to Google Drive.`
-      );
+      if (firstWarning) {
+        onToast('error', firstWarning);
+      } else {
+        onToast(
+          'success',
+          uploadedAssets.length > 1
+            ? `Uploaded ${uploadedAssets.length} 3D files to Google Drive (public access verified).`
+            : `Uploaded "${uploadedAssets[0].fileName}" to Google Drive (public access verified).`
+        );
+      }
     } catch (err) {
       onToast(
         'error',
@@ -1363,8 +1371,8 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                       onClick={() => driveModelInputRef.current?.click()}
                       className="h-11 px-4 rounded-[10px] bg-[#22d3ee]/15 hover:bg-[#22d3ee]/25 border border-[#22d3ee]/50 text-xs font-semibold text-[#e0fbff] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <HardDrive className="w-4 h-4 text-[#22d3ee]" />
-                      <span>Upload 3D File(s) to Google Drive</span>
+                      <HardDrive className="w-4 h-4 text-[#22d3ee] shrink-0" />
+                      <span className="truncate">Google Drive (All Visitors &amp; Deploys)</span>
                     </button>
 
                     <button
@@ -1373,10 +1381,13 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                       onClick={() => serverModelInputRef.current?.click()}
                       className="h-11 px-4 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/18 text-xs font-semibold text-[#fcfcfc] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <CloudUpload className="w-4 h-4 text-[#fe1e34]" />
-                      <span>Upload 3D File(s) Directly (Server)</span>
+                      <CloudUpload className="w-4 h-4 text-[#fe1e34] shrink-0" />
+                      <span className="truncate">Direct Server (Current Session)</span>
                     </button>
                   </div>
+                  <p className="text-[11px] text-[#8e8b9b]">
+                    Use Google Drive upload for permanent cross-deploy streaming to every visitor worldwide; direct server files live on the active container disk.
+                  </p>
 
                   {uploading3D && (
                     <div className="space-y-1.5">

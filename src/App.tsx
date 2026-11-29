@@ -66,12 +66,15 @@ interface ParsedRoute {
   page: PageType;
   productSlug?: string;
   orderId?: string | null;
+  ppCapture?: boolean;
 }
 
-function parseRouteFromRaw(raw: string): ParsedRoute | null {
+function parseRouteFromRaw(raw: string, extraSearch = ''): ParsedRoute | null {
   const [pathPart, queryPart = ''] = raw.replace(/^[#/]+/, '').split('?');
   const cleaned = pathPart.replace(/\/+$/, '');
   const lower = cleaned.toLowerCase();
+  const hashParams = new URLSearchParams(queryPart);
+  const searchParams = new URLSearchParams(extraSearch.replace(/^\?/, ''));
 
   if (lower.startsWith('product/')) {
     const slug = decodeURIComponent(cleaned.slice('product/'.length).trim());
@@ -79,8 +82,27 @@ function parseRouteFromRaw(raw: string): ParsedRoute | null {
   }
   if (lower.startsWith('download/')) {
     const slug = decodeURIComponent(cleaned.slice('download/'.length).trim());
-    const params = new URLSearchParams(queryPart);
-    if (slug) return { page: 'download', productSlug: slug, orderId: params.get('order') };
+    const resolvedOrderId =
+      hashParams.get('order') || searchParams.get('token') || hashParams.get('token');
+    const isPpCapture =
+      hashParams.get('pp_capture') === '1' || searchParams.get('pp_capture') === '1';
+    if (slug) {
+      return {
+        page: 'download',
+        productSlug: slug,
+        orderId: resolvedOrderId,
+        ppCapture: isPpCapture,
+      };
+    }
+  }
+
+  // Fallback when query params ?pp_capture=1&slug=...&token=... land without hash
+  if (searchParams.get('pp_capture') === '1' && searchParams.get('slug')) {
+    const slug = decodeURIComponent(searchParams.get('slug') || '').trim();
+    const token = searchParams.get('token');
+    if (slug) {
+      return { page: 'download', productSlug: slug, orderId: token, ppCapture: true };
+    }
   }
 
   if (lower === 'cms' || lower === 'admin') return { page: 'crm' };
@@ -95,10 +117,11 @@ function parseRouteFromRaw(raw: string): ParsedRoute | null {
 
 function resolveInitialRoute(): ParsedRoute {
   if (typeof window === 'undefined') return { page: 'home' };
-  const fromHash = parseRouteFromRaw(window.location.hash);
+  const fromHash = parseRouteFromRaw(window.location.hash, window.location.search);
   if (fromHash) return fromHash;
   const fromPath = parseRouteFromRaw(
-    `${window.location.pathname}${window.location.search || ''}`
+    `${window.location.pathname}${window.location.search || ''}`,
+    window.location.search
   );
   if (fromPath) return fromPath;
   return { page: 'home' };
@@ -129,6 +152,9 @@ function StudioAppShell() {
   );
   const [activeOrderId, setActiveOrderId] = useState<string | null>(
     initialRoute.orderId || null
+  );
+  const [activePpCapture, setActivePpCapture] = useState<boolean>(
+    Boolean(initialRoute.ppCapture)
   );
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [isBriefingOpen, setIsBriefingOpen] = useState<boolean>(false);
@@ -262,7 +288,7 @@ function StudioAppShell() {
   // Synchronize hash in URL for bookmarking and browser navigation
   useEffect(() => {
     const handleHashChange = () => {
-      const next = parseRouteFromRaw(window.location.hash);
+      const next = parseRouteFromRaw(window.location.hash, window.location.search);
       if (next) {
         setCurrentPage(next.page);
         if (next.productSlug) {
@@ -270,8 +296,10 @@ function StudioAppShell() {
         }
         if (next.page === 'download') {
           setActiveOrderId(next.orderId || null);
+          setActivePpCapture(Boolean(next.ppCapture));
           setShowSplash(false);
         } else if (next.page === 'product') {
+          setActivePpCapture(false);
           setShowSplash(false);
         } else if (next.page === 'portfolio') {
           setShowSplash(false);
@@ -318,6 +346,7 @@ function StudioAppShell() {
     setShowSplash(false);
     setActiveProductSlug(slug);
     setActiveOrderId(resolvedOrderId);
+    setActivePpCapture(false);
     setCurrentPage('download');
     window.location.hash = `download/${encodeURIComponent(slug)}?order=${encodeURIComponent(
       resolvedOrderId
@@ -474,6 +503,7 @@ function StudioAppShell() {
                 <ProductDownloadPage
                   productSlug={activeProductSlug}
                   orderId={activeOrderId}
+                  ppCapture={activePpCapture}
                   onNavigate={handleNavigate}
                   onOpenProduct={handleOpenProductPage}
                 />

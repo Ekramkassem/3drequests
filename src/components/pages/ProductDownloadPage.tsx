@@ -25,6 +25,7 @@ import {
   fetchStudioProductBySlug,
   loadStoredOrderReceipt,
   recordProductFileDownload,
+  recordProductOrderReceipt,
 } from '../../utils/productDeliveryStore.ts';
 import { exportProceduralPresetToGlbBlob } from '../product/procedural3DModels.ts';
 import { soundFX } from '../../utils/soundFX.ts';
@@ -32,6 +33,7 @@ import { soundFX } from '../../utils/soundFX.ts';
 interface ProductDownloadPageProps {
   productSlug: string;
   orderId?: string | null;
+  ppCapture?: boolean;
   onNavigate: (page: PageType) => void;
   onOpenProduct: (slug: string) => void;
 }
@@ -150,6 +152,7 @@ function getFileDirectProxyHref(product: StudioProduct3D, file: ProductFileAsset
 export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
   productSlug,
   orderId,
+  ppCapture = false,
   onNavigate,
   onOpenProduct,
 }) => {
@@ -161,6 +164,7 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
   const [product, setProduct] = useState<StudioProduct3D | null>(null);
   const [receipt, setReceipt] = useState<ProductOrderReceipt | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [captureError, setCaptureError] = useState<string>('');
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState<boolean>(false);
   const [downloadedFileIds, setDownloadedFileIds] = useState<Record<string, boolean>>({});
@@ -170,11 +174,107 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
   useEffect(() => {
     let active = true;
     setIsLoading(true);
+    setCaptureError('');
 
-    fetchStudioProductBySlug(productSlug).then((loaded) => {
+    (async () => {
+      const loaded = await fetchStudioProductBySlug(productSlug);
       if (!active) return;
       setProduct(loaded);
+
       const stored = loadStoredOrderReceipt(productSlug, orderId);
+      if (stored && (!orderId || stored.orderId === orderId)) {
+        setReceipt(stored);
+        setIsLoading(false);
+        return;
+      }
+
+      // Returning from PayPal Hosted Checkout Link (?pp_capture=1&token=ORDER_ID)
+      if (ppCapture && orderId && loaded) {
+        let pendingMeta: {
+          subtotalUsd?: number;
+          taxAmountUsd?: number;
+          totalUsd?: number;
+          buyerName?: string;
+          buyerEmail?: string;
+        } = {};
+        try {
+          const rawPending =
+            sessionStorage.getItem(`studio_pending_paypal_order_v1:${orderId}`) ||
+            sessionStorage.getItem(`studio_pending_paypal_order_v1:latest:${productSlug}`);
+          if (rawPending) pendingMeta = JSON.parse(rawPending);
+        } catch {
+          // Ignore storage read error
+        }
+
+        try {
+          const capRes = await fetch('/api/paypal/capture-product-order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderId,
+              payerEmail: pendingMeta.buyerEmail || '',
+              paymentMethod: 'PayPal Direct Checkout Link',
+              subtotalUsd: pendingMeta.subtotalUsd ?? loaded.priceUsd,
+              taxAmountUsd: pendingMeta.taxAmountUsd ?? loaded.taxAmountUsd,
+              totalUsd: pendingMeta.totalUsd ?? loaded.totalUsd,
+            }),
+          });
+          const capData = (await capRes.json().catch(() => null)) as {
+            ok?: boolean;
+            orderId?: string;
+            captureId?: string;
+            payerEmail?: string;
+            totalUsd?: number;
+            paidAtMs?: number;
+            error?: string;
+          } | null;
+
+          if (!active) return;
+          if (!capRes.ok || !capData?.ok) {
+            throw new Error(capData?.error || 'Could not capture your PayPal payment.');
+          }
+
+          const verifiedReceipt: ProductOrderReceipt = {
+            orderId: capData.orderId || orderId,
+            captureId: capData.captureId || orderId,
+            productId: loaded.id,
+            productSlug: loaded.slug,
+            productName: loaded.name,
+            thumbnailUrl: loaded.thumbnailUrl,
+            subtotalUsd: pendingMeta.subtotalUsd ?? loaded.priceUsd,
+            taxAmountUsd: pendingMeta.taxAmountUsd ?? loaded.taxAmountUsd,
+            totalUsd: capData.totalUsd ?? loaded.totalUsd,
+            currency: 'USD',
+            buyerName: pendingMeta.buyerName || 'Verified Buyer',
+            buyerEmail: capData.payerEmail || pendingMeta.buyerEmail || 'client@3drequests.com',
+            paymentMethod: 'PayPal Direct Checkout Link',
+            paidAtMs: capData.paidAtMs || Date.now(),
+          };
+          await recordProductOrderReceipt(verifiedReceipt);
+          if (!active) return;
+          setReceipt(verifiedReceipt);
+          setIsLoading(false);
+
+          // Normalize URL cleanly to permanent order receipt hash
+          try {
+            const cleanHash = `#download/${encodeURIComponent(loaded.slug)}?order=${encodeURIComponent(
+              verifiedReceipt.orderId
+            )}`;
+            window.history.replaceState(null, '', `${window.location.pathname}${cleanHash}`);
+          } catch {
+            // Non-fatal
+          }
+          return;
+        } catch (err) {
+          if (!active) return;
+          setCaptureError(
+            err instanceof Error ? err.message : 'PayPal payment verification is incomplete.'
+          );
+          setIsLoading(false);
+          return;
+        }
+      }
+
       if (stored) {
         setReceipt(stored);
       } else if (loaded) {
@@ -196,19 +296,19 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
         });
       }
       setIsLoading(false);
-    });
+    })();
 
     return () => {
       active = false;
     };
-  }, [productSlug, orderId]);
+  }, [productSlug, orderId, ppCapture]);
 
   useEffect(() => {
-    if (!isLoading && product && !chimePlayedRef.current) {
+    if (!isLoading && !captureError && product && !chimePlayedRef.current) {
       chimePlayedRef.current = true;
       soundFX.playPaymentCelebration();
     }
-  }, [isLoading, product]);
+  }, [isLoading, captureError, product]);
 
   const files = useMemo(() => (product ? resolveProductFiles(product) : []), [product]);
   const primaryFile = files[0] || null;
@@ -295,7 +395,30 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
     return (
       <div className="min-h-screen bg-[#08080a] pt-24 flex flex-col items-center justify-center gap-3 px-6">
         <div className="w-9 h-9 rounded-full border-2 border-white/15 border-t-emerald-400 animate-spin" />
-        <p className="text-xs font-mono text-[#9e9b9b]">Preparing your 3D download vault...</p>
+        <p className="text-xs font-mono text-[#9e9b9b]">
+          {ppCapture ? 'Confirming your PayPal payment...' : 'Preparing your 3D download vault...'}
+        </p>
+      </div>
+    );
+  }
+
+  if (captureError && product) {
+    return (
+      <div className="min-h-screen bg-[#08080a] pt-28 pb-20 px-6 flex items-center justify-center">
+        <div className="max-w-md w-full rounded-[18px] bg-[#111115] border border-white/12 p-7 text-center space-y-4">
+          <h1 className="font-display text-2xl font-bold text-[#fcfcfc]">
+            Payment Confirmation Needed
+          </h1>
+          <p className="text-sm text-[#c7c4d4]">{captureError}</p>
+          <button
+            type="button"
+            onClick={() => onOpenProduct(product.slug)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[10px] bg-[#fe1e34] hover:bg-[#e1192d] text-white text-sm font-semibold cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Return to Product Checkout</span>
+          </button>
+        </div>
       </div>
     );
   }

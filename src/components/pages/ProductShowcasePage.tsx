@@ -5,15 +5,22 @@ import {
   ArrowRight,
   Box,
   Check,
+  ExternalLink,
   Layers,
   Lock,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
 import type { PageType, ProductOrderReceipt, StudioProduct3D } from '../../types.ts';
-import { Interactive3DModelViewer } from '../product/Interactive3DModelViewer.tsx';
 import {
+  Interactive3DModelViewer,
+  type ViewerLoadState,
+} from '../product/Interactive3DModelViewer.tsx';
+import { type ModelLoadProgressSnapshot } from '../../utils/modelLoadProgress.ts';
+import {
+  buildGoogleDriveLinks,
   calculateProductPricing,
   formatFileSize,
   isSecretTestBypassEmail,
@@ -62,25 +69,45 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [notFound, setNotFound] = useState<boolean>(false);
 
-  // Multi-file version selector state
+  // Multi-file version selector & sequenced loading state
   const [activeVersionId, setActiveVersionId] = useState<string>('');
+  const [pendingModalVersionId, setPendingModalVersionId] = useState<string | null>(null);
   const [showVersionModal, setShowVersionModal] = useState<boolean>(false);
+  const [modelStageReady, setModelStageReady] = useState<boolean>(false);
+  const [modelLoadPercent, setModelLoadPercent] = useState<number>(0);
 
   // Buyer details for delivery receipt
   const [buyerName, setBuyerName] = useState<string>('');
   const [buyerEmail, setBuyerEmail] = useState<string>('');
   const [validationError, setValidationError] = useState<string>('');
 
-  // PayPal SDK state
+  // PayPal SDK & hosted fallback state (strictly loaded ONLY AFTER 3D model is ready)
   const [paypalSdkReady, setPaypalSdkReady] = useState<boolean>(false);
+  const [paypalButtonsReady, setPaypalButtonsReady] = useState<boolean>(false);
+  const [paypalRetryKey, setPaypalRetryKey] = useState<number>(0);
+  const [paypalAutoRetried, setPaypalAutoRetried] = useState<boolean>(false);
   const [paypalSdkError, setPaypalSdkError] = useState<string>('');
   const [checkoutError, setCheckoutError] = useState<string>('');
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
+  const [isCreatingHostedLink, setIsCreatingHostedLink] = useState<boolean>(false);
   const paypalContainerRef = useRef<HTMLDivElement>(null);
   const cardContainerRef = useRef<HTMLDivElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const latestOrderIdRef = useRef<string>('');
   const trackedSlugRef = useRef<string>('');
+  const modalSelectTimerRef = useRef<number | null>(null);
+  const hasReadyModelForProductRef = useRef<boolean>(false);
+  const activePaypalInstancesRef = useRef<PayPalButtonsInstance[]>([]);
+  const paypalRenderGenRef = useRef<number>(0);
+
+  // Clear pending modal click timer on unmount
+  useEffect(() => {
+    return () => {
+      if (modalSelectTimerRef.current) {
+        window.clearTimeout(modalSelectTimerRef.current);
+      }
+    };
+  }, []);
 
   // Load product from Firestore (or starter showcase catalog)
   useEffect(() => {
@@ -88,6 +115,14 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     setIsLoading(true);
     setNotFound(false);
     setShowVersionModal(false);
+    setPendingModalVersionId(null);
+    setModelStageReady(false);
+    setModelLoadPercent(0);
+    setPaypalButtonsReady(false);
+    setPaypalSdkError('');
+    setCheckoutError('');
+    setPaypalAutoRetried(false);
+    hasReadyModelForProductRef.current = false;
 
     fetchStudioProductBySlug(productSlug).then((loaded) => {
       if (!active) return;
@@ -115,73 +150,92 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     };
   }, [productSlug]);
 
-  // Load official Live PayPal JS SDK from server config
+  const modelReadyForCheckout = !isLoading && Boolean(product) && !showVersionModal && modelStageReady;
+
+  // Strictly defer PayPal SDK fetch/injection until AFTER the 3D model is loaded & rendered
   useEffect(() => {
+    if (!modelReadyForCheckout) return;
+
     let mounted = true;
+    let startTimer = 0;
     const win = window as PayPalWindow;
 
-    fetch('/api/paypal/config')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((cfg: { clientId?: string } | null) => {
-        if (!mounted) return;
-        const clientId = cfg?.clientId?.trim();
-        if (!clientId) {
-          setPaypalSdkError('PayPal Live Client ID is not configured yet.');
-          return;
-        }
-
-        const expectedSrc = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(
-          clientId
-        )}&currency=USD&intent=capture&enable-funding=card`;
-
-        const existingScript = document.querySelector(
-          'script[data-studio-paypal-sdk="true"], script#paypal-official-js-sdk'
-        ) as HTMLScriptElement | null;
-
-        if (existingScript) {
-          if (existingScript.src === expectedSrc) {
-            if (win.paypal?.Buttons) {
-              setPaypalSdkReady(true);
-              return;
-            }
-            existingScript.addEventListener('load', () => {
-              if (mounted && win.paypal?.Buttons) setPaypalSdkReady(true);
-            });
+    const initSdk = () => {
+      if (!mounted) return;
+      fetch('/api/paypal/config')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((cfg: { clientId?: string } | null) => {
+          if (!mounted) return;
+          const clientId = cfg?.clientId?.trim();
+          if (!clientId) {
+            setPaypalSdkError('PayPal Live Client ID is not configured yet.');
             return;
           }
-          // Replace mismatched SDK script (e.g. missing card funding or prior client-id)
-          existingScript.remove();
-          delete win.paypal;
-          setPaypalSdkReady(false);
-        } else if (win.paypal?.Buttons) {
-          setPaypalSdkReady(true);
-          return;
-        }
 
-        const script = document.createElement('script');
-        script.src = expectedSrc;
-        script.async = true;
-        script.dataset.studioPaypalSdk = 'true';
-        script.onload = () => {
-          if (mounted && win.paypal?.Buttons) {
+          const expectedSrc = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(
+            clientId
+          )}&currency=USD&intent=capture&enable-funding=card`;
+
+          const existingScript = document.querySelector(
+            'script[data-studio-paypal-sdk="true"], script#paypal-official-js-sdk'
+          ) as HTMLScriptElement | null;
+
+          if (existingScript) {
+            if (existingScript.src === expectedSrc) {
+              if (win.paypal?.Buttons) {
+                setPaypalSdkReady(true);
+                return;
+              }
+              const handleLoad = () => {
+                if (mounted && win.paypal?.Buttons) setPaypalSdkReady(true);
+              };
+              existingScript.addEventListener('load', handleLoad, { once: true });
+              return;
+            }
+            existingScript.remove();
+            delete win.paypal;
+            setPaypalSdkReady(false);
+          } else if (win.paypal?.Buttons) {
             setPaypalSdkReady(true);
+            return;
           }
-        };
-        script.onerror = () => {
+
+          const script = document.createElement('script');
+          script.src = expectedSrc;
+          script.async = true;
+          script.dataset.studioPaypalSdk = 'true';
+          script.onload = () => {
+            if (mounted && win.paypal?.Buttons) {
+              setPaypalSdkReady(true);
+              setPaypalSdkError('');
+            }
+          };
+          script.onerror = () => {
+            if (mounted) {
+              setPaypalSdkError(
+                'Inline PayPal SDK was blocked or unreachable. Use the Direct PayPal Checkout Link below.'
+              );
+            }
+          };
+          document.body.appendChild(script);
+        })
+        .catch(() => {
           if (mounted) {
-            setPaypalSdkError('Could not load PayPal Checkout SDK. Please refresh or check network.');
+            setPaypalSdkError(
+              'Could not load PayPal Checkout configuration. Use the Direct PayPal Checkout Link below.'
+            );
           }
-        };
-        document.body.appendChild(script);
-      })
-      .catch(() => {
-        if (mounted) setPaypalSdkError('Could not fetch PayPal configuration.');
-      });
+        });
+    };
+
+    // Short 150ms idle yield so WebGL shaders finish painting before Zoid handshake starts
+    startTimer = window.setTimeout(initSdk, 150);
 
     return () => {
       mounted = false;
+      window.clearTimeout(startTimer);
     };
-  }, []);
+  }, [modelReadyForCheckout, paypalRetryKey]);
 
   const pricing = useMemo(() => {
     if (!product) return null;
@@ -197,6 +251,11 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
 
   const previewUrl = useMemo(() => {
     return activeFile ? resolveFileAssetPreviewUrl(activeFile) : null;
+  }, [activeFile]);
+
+  const fallbackDriveProxyUrl = useMemo(() => {
+    if (!activeFile?.driveFileId) return null;
+    return buildGoogleDriveLinks(activeFile.driveFileId).previewProxyUrl;
   }, [activeFile]);
 
   const isSecretQaEmail = useMemo(() => isSecretTestBypassEmail(buyerEmail), [buyerEmail]);
@@ -217,12 +276,19 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     onPaymentSuccess,
   };
 
-  // Mount official PayPal JS SDK Buttons (standalone dark-compatible buttons, unclipped so Card expands inline smoothly)
+  // Mount official PayPal JS SDK Buttons sequentially after awaiting prior instance close()
   useEffect(() => {
     const win = window as PayPalWindow;
     const paypalContainer = paypalContainerRef.current;
     const cardContainer = cardContainerRef.current;
-    if (!paypalSdkReady || !win.paypal?.Buttons || !paypalContainer || !product || !pricing) {
+    if (
+      !modelReadyForCheckout ||
+      !paypalSdkReady ||
+      !win.paypal?.Buttons ||
+      !paypalContainer ||
+      !product ||
+      !pricing
+    ) {
       return;
     }
 
@@ -232,8 +298,28 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
       return;
     }
 
-    paypalContainer.innerHTML = '';
-    if (cardContainer) cardContainer.innerHTML = '';
+    const generation = ++paypalRenderGenRef.current;
+    let cancelled = false;
+    let watchdogTimer = 0;
+
+    setPaypalButtonsReady(false);
+    setPaypalSdkError('');
+
+    const triggerRetryOrFallback = (reason: string) => {
+      if (cancelled || generation !== paypalRenderGenRef.current) return;
+      if (!paypalAutoRetried) {
+        setPaypalAutoRetried(true);
+        setPaypalRetryKey((k) => k + 1);
+      } else {
+        setPaypalSdkError(reason);
+      }
+    };
+
+    watchdogTimer = window.setTimeout(() => {
+      triggerRetryOrFallback(
+        'Inline PayPal timed out connecting. Use the Direct PayPal Checkout Link below.'
+      );
+    }, 10500);
 
     const sharedCallbacks = {
       onClick: (_data: unknown, actions: { resolve: () => unknown; reject: () => unknown }) => {
@@ -273,6 +359,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             taxAmountUsd: ctx.pricing.taxAmountUsd,
             buyerName: ctx.buyerName.trim(),
             buyerEmail: ctx.buyerEmail.trim(),
+            originUrl: window.location.origin,
           }),
         });
         const data = (await res.json().catch(() => null)) as {
@@ -361,64 +448,212 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
       },
       onError: (err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err || '');
+        if (/noack|postmessage|init/i.test(msg)) {
+          triggerRetryOrFallback(
+            'Inline PayPal frame timed out. Use the Direct PayPal Checkout Link below.'
+          );
+          return;
+        }
         setCheckoutError(msg || 'PayPal checkout encountered an error. Please try again.');
       },
     };
 
-    const instances: PayPalButtonsInstance[] = [];
-
-    try {
-      const paypalFunding = win.paypal.FUNDING?.PAYPAL;
-      const cardFunding = win.paypal.FUNDING?.CARD;
-
-      const primaryBtn = win.paypal.Buttons({
-        ...(paypalFunding ? { fundingSource: paypalFunding } : {}),
-        style: {
-          color: 'black',
-          shape: 'rect',
-          label: 'pay',
-          height: 44,
-          tagline: false,
-        },
-        ...sharedCallbacks,
-      });
-
-      if (primaryBtn && (!primaryBtn.isEligible || primaryBtn.isEligible())) {
-        instances.push(primaryBtn);
-        primaryBtn.render(paypalContainer).catch(() => {});
+    const mountSequentially = async () => {
+      // Close any prior Zoid instances cleanly BEFORE wiping DOM containers
+      const prevInstances = activePaypalInstancesRef.current;
+      activePaypalInstancesRef.current = [];
+      if (prevInstances.length > 0) {
+        await Promise.allSettled(
+          prevInstances.map((inst) => (inst?.close ? inst.close() : Promise.resolve()))
+        );
       }
+      if (cancelled || generation !== paypalRenderGenRef.current) return;
 
-      if (cardFunding && cardContainer) {
-        const cardBtn = win.paypal.Buttons({
-          fundingSource: cardFunding,
+      paypalContainer.innerHTML = '';
+      if (cardContainer) cardContainer.innerHTML = '';
+
+      const newInstances: PayPalButtonsInstance[] = [];
+      try {
+        const paypalFunding = win.paypal?.FUNDING?.PAYPAL;
+        const cardFunding = win.paypal?.FUNDING?.CARD;
+
+        if (!win.paypal?.Buttons) return;
+
+        const primaryBtn = win.paypal.Buttons({
+          ...(paypalFunding ? { fundingSource: paypalFunding } : {}),
           style: {
             color: 'black',
             shape: 'rect',
+            label: 'pay',
             height: 44,
+            tagline: false,
           },
           ...sharedCallbacks,
         });
-        if (cardBtn && (!cardBtn.isEligible || cardBtn.isEligible())) {
-          instances.push(cardBtn);
-          cardBtn.render(cardContainer).catch(() => {});
+
+        if (primaryBtn && (!primaryBtn.isEligible || primaryBtn.isEligible())) {
+          newInstances.push(primaryBtn);
+          activePaypalInstancesRef.current = [...newInstances];
+          await primaryBtn.render(paypalContainer);
+        }
+
+        if (cancelled || generation !== paypalRenderGenRef.current) return;
+
+        if (cardFunding && cardContainer && win.paypal?.Buttons) {
+          const cardBtn = win.paypal.Buttons({
+            fundingSource: cardFunding,
+            style: {
+              color: 'black',
+              shape: 'rect',
+              height: 44,
+            },
+            ...sharedCallbacks,
+          });
+          if (cardBtn && (!cardBtn.isEligible || cardBtn.isEligible())) {
+            newInstances.push(cardBtn);
+            activePaypalInstancesRef.current = [...newInstances];
+            await cardBtn.render(cardContainer);
+          }
+        }
+
+        if (!cancelled && generation === paypalRenderGenRef.current) {
+          window.clearTimeout(watchdogTimer);
+          setPaypalButtonsReady(true);
+          setPaypalSdkError('');
+        }
+      } catch (err) {
+        window.clearTimeout(watchdogTimer);
+        const msg = err instanceof Error ? err.message : String(err || '');
+        if (/noack|postmessage|init/i.test(msg)) {
+          triggerRetryOrFallback(
+            'Inline PayPal frame did not respond in time. Use the Direct PayPal Checkout Link below.'
+          );
         }
       }
-    } catch {
-      // Handled via error state
-    }
+    };
+
+    mountSequentially();
 
     return () => {
-      instances.forEach((inst) => {
-        if (inst?.close) {
-          inst.close().catch(() => {});
-        }
-      });
+      cancelled = true;
+      window.clearTimeout(watchdogTimer);
     };
-  }, [paypalSdkReady, product?.id, pricing?.totalUsd]);
+  }, [modelReadyForCheckout, paypalSdkReady, paypalRetryKey, product?.id, pricing?.totalUsd]);
 
-  const handleSelectVersion = (versionId: string) => {
+  const handleSelectVersionFromModal = (versionId: string) => {
+    soundFX.playSelect();
+    setPendingModalVersionId(versionId);
+    if (modalSelectTimerRef.current) {
+      window.clearTimeout(modalSelectTimerRef.current);
+    }
+    modalSelectTimerRef.current = window.setTimeout(() => {
+      setActiveVersionId(versionId);
+      setShowVersionModal(false);
+      setPendingModalVersionId(null);
+      modalSelectTimerRef.current = null;
+    }, 95);
+  };
+
+  const handleSelectVersionTab = (versionId: string) => {
     setActiveVersionId(versionId);
     setShowVersionModal(false);
+  };
+
+  const handleViewerLoadStateChange = (
+    state: ViewerLoadState,
+    progress?: ModelLoadProgressSnapshot
+  ) => {
+    if (progress) {
+      setModelLoadPercent(progress.percent);
+    }
+    if (state === 'ready') {
+      hasReadyModelForProductRef.current = true;
+      setModelStageReady(true);
+    } else if (state === 'loading' && !hasReadyModelForProductRef.current) {
+      setModelStageReady(false);
+    }
+  };
+
+  const handleOpenHostedPayPalLink = async () => {
+    if (!product || !pricing || isCreatingHostedLink || isCapturing) return;
+    const cleanName = buyerName.trim();
+    const cleanEmail = buyerEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setValidationError(
+        'Please enter a valid email address so we can deliver your 3D files and receipt.'
+      );
+      emailInputRef.current?.focus();
+      emailInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (cleanName && cleanName.length < 2) {
+      setValidationError('Please enter your full name or leave blank to use your PayPal name.');
+      return;
+    }
+
+    setValidationError('');
+    setCheckoutError('');
+    setIsCreatingHostedLink(true);
+    soundFX.playSelect();
+
+    try {
+      const res = await fetch('/api/paypal/create-product-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: product.id,
+          productSlug: product.slug,
+          productName: product.name,
+          subtotalUsd: pricing.subtotalUsd,
+          taxAmountUsd: pricing.taxAmountUsd,
+          buyerName: cleanName,
+          buyerEmail: cleanEmail,
+          originUrl: window.location.origin,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        orderId?: string;
+        approvalUrl?: string | null;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok || !data?.orderId || !data?.approvalUrl) {
+        throw new Error(data?.error || 'Could not generate a live PayPal checkout link.');
+      }
+
+      try {
+        const pendingPayload = {
+          orderId: data.orderId,
+          productId: product.id,
+          productSlug: product.slug,
+          productName: product.name,
+          thumbnailUrl: product.thumbnailUrl,
+          subtotalUsd: pricing.subtotalUsd,
+          taxAmountUsd: pricing.taxAmountUsd,
+          totalUsd: pricing.totalUsd,
+          buyerName: cleanName || 'Verified Buyer',
+          buyerEmail: cleanEmail,
+        };
+        sessionStorage.setItem(
+          `studio_pending_paypal_order_v1:${data.orderId}`,
+          JSON.stringify(pendingPayload)
+        );
+        sessionStorage.setItem(
+          `studio_pending_paypal_order_v1:latest:${product.slug}`,
+          JSON.stringify(pendingPayload)
+        );
+      } catch {
+        // Non-fatal if sessionStorage is restricted
+      }
+
+      window.location.assign(data.approvalUrl);
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Unable to open live PayPal checkout link.'
+      );
+      setIsCreatingHostedLink(false);
+    }
   };
 
   const handleSecretTestBypass = async () => {
@@ -568,12 +803,16 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
         <section className="relative h-[500px] sm:h-[560px] lg:h-[calc(100vh-119px)] lg:sticky lg:top-[74px] border-b lg:border-b-0 lg:border-r border-white/10 overflow-hidden">
           <Interactive3DModelViewer
             modelUrl={previewUrl}
+            fallbackDriveProxyUrl={fallbackDriveProxyUrl}
             modelFormat={activeFile?.format || product.modelFormat}
             proceduralPreset={activeFile?.proceduralPreset || product.proceduralPreset}
             productName={product.name}
+            activeFileLabel={activeFile?.label || product.name}
             versions={files}
             activeVersionId={activeFile?.id}
-            onSelectVersion={handleSelectVersion}
+            paused={showVersionModal}
+            onSelectVersion={handleSelectVersionTab}
+            onLoadStateChange={handleViewerLoadStateChange}
           />
         </section>
 
@@ -751,7 +990,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
                   <span>Unlock Free Download</span>
                 </button>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div className="rounded-[12px] bg-[#121218] border border-white/10 p-2.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                     {isCapturing && (
                       <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-mono text-[#22d3ee]">
@@ -760,19 +999,56 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
                       </div>
                     )}
 
-                    {!paypalSdkReady && !paypalSdkError && (
-                      <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-mono text-[#9b98a6]">
-                        <div className="w-4 h-4 rounded-full border-2 border-white/15 border-t-[#ffc439] animate-spin" />
-                        <span>Loading PayPal Checkout...</span>
+                    {!modelReadyForCheckout ? (
+                      <div
+                        data-testid="paypal-waiting-for-model"
+                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 text-center"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-mono text-[#c9c6d4]">
+                          <div className="w-3.5 h-3.5 rounded-full border-2 border-white/15 border-t-[#22d3ee] animate-spin" />
+                          <span>
+                            {showVersionModal
+                              ? 'Select a 3D version first...'
+                              : `Loading 3D preview (${modelLoadPercent}%) before PayPal...`}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-mono text-[#7c798a]">
+                          Checkout activates automatically once the 3D viewer is ready
+                        </span>
                       </div>
-                    )}
+                    ) : (
+                      <>
+                        {(!paypalSdkReady || !paypalButtonsReady) && !paypalSdkError && (
+                          <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-mono text-[#9b98a6]">
+                            <div className="w-4 h-4 rounded-full border-2 border-white/15 border-t-[#ffc439] animate-spin" />
+                            <span>Connecting Live PayPal Checkout...</span>
+                          </div>
+                        )}
 
-                    {paypalSdkError && (
-                      <p className="text-xs text-amber-300 text-center py-2">{paypalSdkError}</p>
+                        {paypalSdkError && (
+                          <div className="flex items-center justify-between gap-2 rounded-[8px] bg-amber-500/10 border border-amber-400/30 px-3 py-2 text-xs text-amber-200">
+                            <span>{paypalSdkError}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPaypalSdkError('');
+                                setPaypalAutoRetried(false);
+                                setPaypalRetryKey((k) => k + 1);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-amber-400/15 hover:bg-amber-400/25 text-amber-100 font-mono text-[11px] shrink-0 cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Retry</span>
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
 
                     <div
-                      className={`space-y-2.5 ${isCapturing ? 'opacity-40 pointer-events-none' : ''}`}
+                      className={`space-y-2.5 ${
+                        !modelReadyForCheckout || isCapturing ? 'hidden' : ''
+                      }`}
                     >
                       <div
                         ref={paypalContainerRef}
@@ -786,6 +1062,27 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* Direct Hosted Live PayPal Checkout Link (reliable cross-browser / anti-noack backup) */}
+                  <button
+                    type="button"
+                    data-testid="paypal-direct-link-btn"
+                    disabled={isCreatingHostedLink || isCapturing}
+                    onClick={handleOpenHostedPayPalLink}
+                    className="w-full h-10 px-3.5 rounded-[10px] bg-[#181822] hover:bg-[#222232] border border-white/14 hover:border-[#22d3ee]/60 text-xs font-medium text-[#e4e2ec] hover:text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {isCreatingHostedLink ? (
+                      <>
+                        <div className="w-3.5 h-3.5 rounded-full border-2 border-white/25 border-t-[#22d3ee] animate-spin" />
+                        <span>Generating Live PayPal Checkout Link...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#22d3ee]" />
+                        <span>Open Direct PayPal Checkout Link</span>
+                      </>
+                    )}
+                  </button>
 
                   {/* Secret QA Test Bypass — rendered ONLY when email matches yosiffathy2012@gmail.com */}
                   {isSecretQaEmail && (
@@ -875,19 +1172,20 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
 
             <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
               {files.map((file, idx) => {
-                const isSelected = activeFile?.id === file.id;
+                const isPending = pendingModalVersionId === file.id;
+                const isSelected = activeFile?.id === file.id && !pendingModalVersionId;
                 return (
                   <button
                     key={file.id}
                     type="button"
-                    onClick={() => {
-                      soundFX.playSelect();
-                      handleSelectVersion(file.id);
-                    }}
-                    className={`w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-[12px] border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#fe1e34]/12 border-[#fe1e34] text-white'
-                        : 'bg-[#17171f] border-white/10 hover:border-white/30 text-[#e4e2ec]'
+                    disabled={Boolean(pendingModalVersionId)}
+                    onClick={() => handleSelectVersionFromModal(file.id)}
+                    className={`w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-[12px] border transition-all cursor-pointer active:scale-[0.99] disabled:cursor-wait ${
+                      isPending
+                        ? 'bg-[#fe1e34]/20 border-[#fe1e34] text-white shadow-[0_0_24px_rgba(254,30,52,0.28)]'
+                        : isSelected
+                          ? 'bg-[#fe1e34]/12 border-[#fe1e34]/80 text-white'
+                          : 'bg-[#17171f] border-white/10 hover:border-white/30 text-[#e4e2ec]'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -912,7 +1210,14 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
                       </div>
                     </div>
 
-                    <ArrowRight className="w-4 h-4 text-[#9b98a6] shrink-0" />
+                    {isPending ? (
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#22d3ee] shrink-0">
+                        <div className="w-3.5 h-3.5 rounded-full border-2 border-[#22d3ee]/30 border-t-[#22d3ee] animate-spin" />
+                        <span>Opening...</span>
+                      </div>
+                    ) : (
+                      <ArrowRight className="w-4 h-4 text-[#9b98a6] shrink-0" />
+                    )}
                   </button>
                 );
               })}

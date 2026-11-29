@@ -23,6 +23,8 @@ export interface DriveUploadResult {
   shareUrl: string;
   directDownloadUrl: string;
   previewProxyUrl: string;
+  publicShareVerified?: boolean;
+  shareWarning?: string;
 }
 
 const DRIVE_FOLDER_NAME = '3D Requests Client Products';
@@ -155,26 +157,42 @@ export async function upload3DFileToGoogleDrive(
     }
   );
 
-  onProgress?.(92, 'Enabling secure shareable download link...');
-  await fetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploadedFile.id)}/permissions`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        role: 'reader',
-        type: 'anyone',
-      }),
+  onProgress?.(92, 'Enabling public shareable download link...');
+  let publicShareVerified = false;
+  let shareWarning: string | undefined;
+
+  for (let attempt = 0; attempt < 2 && !publicShareVerified; attempt += 1) {
+    try {
+      const permRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploadedFile.id)}/permissions?supportsAllDrives=true`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            role: 'reader',
+            type: 'anyone',
+          }),
+        }
+      );
+      if (permRes.ok) {
+        publicShareVerified = true;
+      } else {
+        const errBody = await permRes.text().catch(() => '');
+        shareWarning = `Google Drive public sharing check returned HTTP ${permRes.status}${errBody ? `: ${errBody.slice(0, 120)}` : ''}. Set file sharing to "Anyone with the link" in Drive so all visitors can view the 3D model.`;
+      }
+    } catch (err) {
+      shareWarning =
+        err instanceof Error
+          ? err.message
+          : 'Could not verify public sharing permission in Google Drive.';
     }
-  ).catch(() => {
-    // Non-fatal if organization restricts public sharing; owner link is still returned
-  });
+  }
 
   const links = buildGoogleDriveLinks(uploadedFile.id);
-  onProgress?.(100, 'Uploaded to Google Drive!');
+  onProgress?.(100, publicShareVerified ? 'Uploaded & shared publicly!' : 'Uploaded (verify sharing)');
 
   return {
     fileId: uploadedFile.id,
@@ -183,6 +201,8 @@ export async function upload3DFileToGoogleDrive(
     shareUrl: links.shareUrl,
     directDownloadUrl: links.directDownloadUrl,
     previewProxyUrl: links.previewProxyUrl,
+    publicShareVerified,
+    shareWarning: publicShareVerified ? undefined : shareWarning,
   };
 }
 

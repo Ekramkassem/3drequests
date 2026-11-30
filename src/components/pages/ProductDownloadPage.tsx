@@ -8,8 +8,11 @@ import {
   ExternalLink,
   FileBox,
   HardDrive,
+  Mail,
+  ShieldAlert,
   Volume2,
 } from 'lucide-react';
+import { auth } from '../../firebase.ts';
 import type {
   PageType,
   ProductFileAsset,
@@ -33,6 +36,7 @@ import { soundFX } from '../../utils/soundFX.ts';
 interface ProductDownloadPageProps {
   productSlug: string;
   orderId?: string | null;
+  downloadToken?: string | null;
   ppCapture?: boolean;
   onNavigate: (page: PageType) => void;
   onOpenProduct: (slug: string) => void;
@@ -133,18 +137,33 @@ const CelebrationBurstCanvas: React.FC<{ reducedMotion: boolean }> = ({ reducedM
   );
 };
 
-function getFileDirectProxyHref(product: StudioProduct3D, file: ProductFileAsset): string | null {
+function getFileDirectProxyHref(
+  product: StudioProduct3D,
+  file: ProductFileAsset,
+  receipt?: ProductOrderReceipt | null
+): string | null {
   const links = resolveFileAssetDownloadLinks(file);
+  const authParams = receipt
+    ? `&order=${encodeURIComponent(receipt.orderId)}&slug=${encodeURIComponent(
+        product.slug
+      )}${receipt.downloadToken ? `&dt=${encodeURIComponent(receipt.downloadToken)}` : ''}`
+    : '';
   if (file.driveFileId) {
     const safeName = encodeURIComponent(file.fileName || `${product.slug}.${file.format}`);
     return `/api/products/drive-proxy/${encodeURIComponent(
       file.driveFileId
-    )}?download=1&filename=${safeName}`;
+    )}?download=1&filename=${safeName}${authParams}`;
   }
   if (file.modelUrl) {
+    if (file.modelUrl.startsWith('https://res.cloudinary.com/')) {
+      const safeName = encodeURIComponent(file.fileName || `${product.slug}.${file.format}`);
+      return `/api/products/cloud-raw?src=${encodeURIComponent(
+        file.modelUrl
+      )}&filename=${safeName}&download=1${authParams}`;
+    }
     return file.modelUrl.includes('?')
-      ? `${file.modelUrl}&download=1`
-      : `${file.modelUrl}?download=1`;
+      ? `${file.modelUrl}&download=1${authParams}`
+      : `${file.modelUrl}?download=1${authParams}`;
   }
   return links.directUrl;
 }
@@ -152,6 +171,7 @@ function getFileDirectProxyHref(product: StudioProduct3D, file: ProductFileAsset
 export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
   productSlug,
   orderId,
+  downloadToken,
   ppCapture = false,
   onNavigate,
   onOpenProduct,
@@ -175,21 +195,29 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
     let active = true;
     setIsLoading(true);
     setCaptureError('');
+    setReceipt(null);
 
     (async () => {
       const loaded = await fetchStudioProductBySlug(productSlug);
       if (!active) return;
       setProduct(loaded);
 
-      const stored = loadStoredOrderReceipt(productSlug, orderId);
-      if (stored && (!orderId || stored.orderId === orderId)) {
-        setReceipt(stored);
+      if (!loaded) {
         setIsLoading(false);
         return;
       }
 
-      // Returning from PayPal Hosted Checkout Link (?pp_capture=1&token=ORDER_ID)
-      if (ppCapture && orderId && loaded) {
+      const stored = loadStoredOrderReceipt(productSlug, orderId);
+      const effectiveOrderId =
+        (orderId && orderId.trim()) ||
+        (stored && stored.orderId) ||
+        '';
+      const effectiveToken =
+        (downloadToken && downloadToken.trim()) ||
+        (stored && stored.orderId === effectiveOrderId ? stored.downloadToken || '' : '');
+
+      // 1. Returning from PayPal Hosted Checkout Link (?pp_capture=1&token=ORDER_ID)
+      if (ppCapture && effectiveOrderId) {
         let pendingMeta: {
           subtotalUsd?: number;
           taxAmountUsd?: number;
@@ -199,7 +227,7 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
         } = {};
         try {
           const rawPending =
-            sessionStorage.getItem(`studio_pending_paypal_order_v1:${orderId}`) ||
+            sessionStorage.getItem(`studio_pending_paypal_order_v1:${effectiveOrderId}`) ||
             sessionStorage.getItem(`studio_pending_paypal_order_v1:latest:${productSlug}`);
           if (rawPending) pendingMeta = JSON.parse(rawPending);
         } catch {
@@ -211,32 +239,44 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              orderId,
+              orderId: effectiveOrderId,
+              productId: loaded.id,
+              productSlug: loaded.slug,
+              productName: loaded.name,
+              payerName: pendingMeta.buyerName || '',
               payerEmail: pendingMeta.buyerEmail || '',
               paymentMethod: 'PayPal Direct Checkout Link',
               subtotalUsd: pendingMeta.subtotalUsd ?? loaded.priceUsd,
               taxAmountUsd: pendingMeta.taxAmountUsd ?? loaded.taxAmountUsd,
               totalUsd: pendingMeta.totalUsd ?? loaded.totalUsd,
+              originUrl: window.location.origin,
             }),
           });
           const capData = (await capRes.json().catch(() => null)) as {
             ok?: boolean;
+            verified?: boolean;
+            verifiedViaPayPal?: boolean;
             orderId?: string;
             captureId?: string;
             payerEmail?: string;
+            payerName?: string;
             totalUsd?: number;
+            downloadToken?: string;
+            invoiceEmailSent?: boolean;
             paidAtMs?: number;
             error?: string;
           } | null;
 
           if (!active) return;
-          if (!capRes.ok || !capData?.ok) {
-            throw new Error(capData?.error || 'Could not capture your PayPal payment.');
+          if (!capRes.ok || !capData?.ok || !capData?.verified) {
+            throw new Error(
+              capData?.error || 'Could not verify your PayPal payment.'
+            );
           }
 
           const verifiedReceipt: ProductOrderReceipt = {
-            orderId: capData.orderId || orderId,
-            captureId: capData.captureId || orderId,
+            orderId: capData.orderId || effectiveOrderId,
+            captureId: capData.captureId || effectiveOrderId,
             productId: loaded.id,
             productSlug: loaded.slug,
             productName: loaded.name,
@@ -245,21 +285,28 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
             taxAmountUsd: pendingMeta.taxAmountUsd ?? loaded.taxAmountUsd,
             totalUsd: capData.totalUsd ?? loaded.totalUsd,
             currency: 'USD',
-            buyerName: pendingMeta.buyerName || 'Verified Buyer',
+            buyerName: pendingMeta.buyerName || capData.payerName || 'Verified Buyer',
             buyerEmail: capData.payerEmail || pendingMeta.buyerEmail || 'client@3drequests.com',
             paymentMethod: 'PayPal Direct Checkout Link',
             paidAtMs: capData.paidAtMs || Date.now(),
+            downloadToken: capData.downloadToken,
+            verifiedViaPayPal: Boolean(capData.verifiedViaPayPal),
+            invoiceEmailSent: Boolean(capData.invoiceEmailSent),
           };
           await recordProductOrderReceipt(verifiedReceipt);
           if (!active) return;
           setReceipt(verifiedReceipt);
           setIsLoading(false);
 
-          // Normalize URL cleanly to permanent order receipt hash
+          // Normalize URL cleanly to permanent verified order receipt hash
           try {
             const cleanHash = `#download/${encodeURIComponent(loaded.slug)}?order=${encodeURIComponent(
               verifiedReceipt.orderId
-            )}`;
+            )}${
+              verifiedReceipt.downloadToken
+                ? `&dt=${encodeURIComponent(verifiedReceipt.downloadToken)}`
+                : ''
+            }`;
             window.history.replaceState(null, '', `${window.location.pathname}${cleanHash}`);
           } catch {
             // Non-fatal
@@ -275,40 +322,96 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
         }
       }
 
-      if (stored) {
-        setReceipt(stored);
-      } else if (loaded) {
-        setReceipt({
-          orderId: orderId || `ORD-${Date.now()}`,
-          captureId: orderId || 'VERIFIED-STUDIO-DELIVERY',
+      // 2. Always verify order authenticity against the backend PayPal / HMAC gate (never trust unverified URLs or raw localStorage alone)
+      if (!effectiveOrderId) {
+        setCaptureError(
+          'A confirmed PayPal payment is required before unlocking the 3D download vault.'
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (effectiveOrderId.startsWith('PREVIEW-') && auth.currentUser) {
+          const idToken = await auth.currentUser.getIdToken().catch(() => '');
+          if (idToken) headers.Authorization = `Bearer ${idToken}`;
+        }
+
+        const verifyRes = await fetch('/api/paypal/verify-product-order', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            productSlug: loaded.slug,
+            orderId: effectiveOrderId,
+            downloadToken: effectiveToken,
+          }),
+        });
+        const verifyData = (await verifyRes.json().catch(() => null)) as {
+          ok?: boolean;
+          verified?: boolean;
+          kind?: string;
+          downloadToken?: string;
+          receipt?: ProductOrderReceipt;
+          error?: string;
+        } | null;
+
+        if (!active) return;
+        if (!verifyRes.ok || !verifyData?.ok || !verifyData?.verified) {
+          throw new Error(
+            verifyData?.error ||
+              'Payment could not be verified with PayPal. Complete checkout to access files.'
+          );
+        }
+
+        const serverReceipt = verifyData.receipt;
+        const finalToken = verifyData.downloadToken || effectiveToken || serverReceipt?.downloadToken;
+        const mergedReceipt: ProductOrderReceipt = {
+          orderId: serverReceipt?.orderId || stored?.orderId || effectiveOrderId,
+          captureId: serverReceipt?.captureId || stored?.captureId || effectiveOrderId,
           productId: loaded.id,
           productSlug: loaded.slug,
           productName: loaded.name,
           thumbnailUrl: loaded.thumbnailUrl,
-          subtotalUsd: loaded.priceUsd,
-          taxAmountUsd: loaded.taxAmountUsd,
-          totalUsd: loaded.totalUsd,
+          subtotalUsd: stored?.subtotalUsd ?? serverReceipt?.subtotalUsd ?? loaded.priceUsd,
+          taxAmountUsd: stored?.taxAmountUsd ?? serverReceipt?.taxAmountUsd ?? loaded.taxAmountUsd,
+          totalUsd: stored?.totalUsd ?? serverReceipt?.totalUsd ?? loaded.totalUsd,
           currency: 'USD',
-          buyerName: 'Studio Client',
-          buyerEmail: '',
-          paymentMethod: 'PayPal Official Checkout',
-          paidAtMs: Date.now(),
-        });
+          buyerName: stored?.buyerName || serverReceipt?.buyerName || 'Verified Buyer',
+          buyerEmail: stored?.buyerEmail || serverReceipt?.buyerEmail || '',
+          paymentMethod:
+            stored?.paymentMethod || serverReceipt?.paymentMethod || 'PayPal Official Checkout',
+          paidAtMs: stored?.paidAtMs || serverReceipt?.paidAtMs || Date.now(),
+          downloadToken: finalToken,
+          verifiedViaPayPal:
+            verifyData.kind === 'paypal-live' || Boolean(stored?.verifiedViaPayPal),
+          invoiceEmailSent: Boolean(stored?.invoiceEmailSent ?? serverReceipt?.invoiceEmailSent),
+        };
+
+        setReceipt(mergedReceipt);
+        setIsLoading(false);
+      } catch (err) {
+        if (!active) return;
+        setCaptureError(
+          err instanceof Error
+            ? err.message
+            : 'Verified PayPal payment could not be confirmed for this order.'
+        );
+        setIsLoading(false);
       }
-      setIsLoading(false);
     })();
 
     return () => {
       active = false;
     };
-  }, [productSlug, orderId, ppCapture]);
+  }, [productSlug, orderId, downloadToken, ppCapture]);
 
   useEffect(() => {
-    if (!isLoading && !captureError && product && !chimePlayedRef.current) {
+    if (!isLoading && !captureError && product && receipt && !chimePlayedRef.current) {
       chimePlayedRef.current = true;
       soundFX.playPaymentCelebration();
     }
-  }, [isLoading, captureError, product]);
+  }, [isLoading, captureError, product, receipt]);
 
   const files = useMemo(() => (product ? resolveProductFiles(product) : []), [product]);
   const primaryFile = files[0] || null;
@@ -331,11 +434,11 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
   };
 
   const handleDownloadFile = async (file: ProductFileAsset, silent = false) => {
-    if (!product) return;
+    if (!product || !receipt) return;
     if (!silent) soundFX.playSelect();
 
     trackDownload(file);
-    const directHref = getFileDirectProxyHref(product, file);
+    const directHref = getFileDirectProxyHref(product, file, receipt);
     const targetFileName = file.fileName || `${product.slug}-${file.id}.${file.format}`;
 
     if (directHref) {
@@ -404,10 +507,16 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
 
   if (captureError && product) {
     return (
-      <div className="min-h-screen bg-[#08080a] pt-28 pb-20 px-6 flex items-center justify-center">
+      <div
+        data-testid="payment-required-gate"
+        className="min-h-screen bg-[#08080a] pt-28 pb-20 px-6 flex items-center justify-center"
+      >
         <div className="max-w-md w-full rounded-[18px] bg-[#111115] border border-white/12 p-7 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-[#fe1e34]/15 border border-[#fe1e34]/40 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6 text-[#fe1e34]" />
+          </div>
           <h1 className="font-display text-2xl font-bold text-[#fcfcfc]">
-            Payment Confirmation Needed
+            Payment Verification Required
           </h1>
           <p className="text-sm text-[#c7c4d4]">{captureError}</p>
           <button
@@ -485,6 +594,12 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
                 ? `all ${files.length} production 3D files are unlocked for immediate download.`
                 : 'your production 3D file is unlocked for immediate download.'}
             </p>
+            {receipt.invoiceEmailSent && receipt.buyerEmail && (
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[8px] bg-emerald-500/10 border border-emerald-400/30 text-xs font-mono text-emerald-300 mt-1">
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span>Invoice &amp; download link emailed to {receipt.buyerEmail}</span>
+              </div>
+            )}
           </div>
         </div>
 

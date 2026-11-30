@@ -245,6 +245,9 @@ export interface ProductOrderReceipt {
   buyerEmail: string;
   paymentMethod: string;
   paidAtMs: number;
+  downloadToken?: string;
+  verifiedViaPayPal?: boolean;
+  invoiceEmailSent?: boolean;
 }
 
 export interface ProductViewRecord {

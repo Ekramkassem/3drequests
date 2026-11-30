@@ -37,7 +37,7 @@ import { soundFX } from '../../utils/soundFX.ts';
 interface ProductShowcasePageProps {
   productSlug: string;
   onNavigate: (page: PageType) => void;
-  onPaymentSuccess: (slug: string, orderId: string) => void;
+  onPaymentSuccess: (slug: string, orderId: string, downloadToken?: string) => void;
 }
 
 interface PayPalButtonsInstance {
@@ -55,6 +55,8 @@ interface PayPalWindow extends Window {
     Buttons: (options: Record<string, unknown>) => PayPalButtonsInstance;
   };
 }
+
+type CheckoutStepStage = 'idle' | 'pending' | 'verifying' | 'verified';
 
 function formatUsd(val: number): string {
   return val.toFixed(2);
@@ -88,6 +90,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
   const [paypalAutoRetried, setPaypalAutoRetried] = useState<boolean>(false);
   const [paypalSdkError, setPaypalSdkError] = useState<string>('');
   const [checkoutError, setCheckoutError] = useState<string>('');
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutStepStage>('idle');
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [isCreatingHostedLink, setIsCreatingHostedLink] = useState<boolean>(false);
   const paypalContainerRef = useRef<HTMLDivElement>(null);
@@ -96,16 +99,33 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
   const latestOrderIdRef = useRef<string>('');
   const trackedSlugRef = useRef<string>('');
   const modalSelectTimerRef = useRef<number | null>(null);
+  const stepTimersRef = useRef<number[]>([]);
+  const isMountedRef = useRef<boolean>(true);
   const hasReadyModelForProductRef = useRef<boolean>(false);
   const activePaypalInstancesRef = useRef<PayPalButtonsInstance[]>([]);
   const paypalRenderGenRef = useRef<number>(0);
 
-  // Clear pending modal click timer on unmount
+  const waitWithCleanup = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const id = window.setTimeout(() => {
+        stepTimersRef.current = stepTimersRef.current.filter((t) => t !== id);
+        resolve();
+      }, ms);
+      stepTimersRef.current.push(id);
+    });
+
+  // Clear pending timers on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (modalSelectTimerRef.current) {
         window.clearTimeout(modalSelectTimerRef.current);
       }
+      for (const id of stepTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      stepTimersRef.current = [];
     };
   }, []);
 
@@ -121,6 +141,8 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     setPaypalButtonsReady(false);
     setPaypalSdkError('');
     setCheckoutError('');
+    setCheckoutStep('idle');
+    setIsCapturing(false);
     setPaypalAutoRetried(false);
     hasReadyModelForProductRef.current = false;
 
@@ -254,8 +276,13 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
   }, [activeFile]);
 
   const fallbackDriveProxyUrl = useMemo(() => {
-    if (!activeFile?.driveFileId) return null;
-    return buildGoogleDriveLinks(activeFile.driveFileId).previewProxyUrl;
+    if (activeFile?.driveFileId) {
+      return buildGoogleDriveLinks(activeFile.driveFileId).previewProxyUrl;
+    }
+    if (activeFile?.modelUrl?.startsWith('https://res.cloudinary.com/')) {
+      return `/api/products/cloud-raw?src=${encodeURIComponent(activeFile.modelUrl)}`;
+    }
+    return null;
   }, [activeFile]);
 
   const isSecretQaEmail = useMemo(() => isSecretTestBypassEmail(buyerEmail), [buyerEmail]);
@@ -340,6 +367,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
         }
         setValidationError('');
         setCheckoutError('');
+        setCheckoutStep('pending');
         return actions.resolve();
       },
       createOrder: async () => {
@@ -348,6 +376,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
           throw new Error('Product data is unavailable.');
         }
         setCheckoutError('');
+        setCheckoutStep('pending');
         const res = await fetch('/api/paypal/create-product-order', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -371,6 +400,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
         if (!res.ok || !data?.ok || !data?.orderId) {
           const errMsg = data?.error || 'Could not initialize PayPal order.';
           setCheckoutError(errMsg);
+          setCheckoutStep('idle');
           throw new Error(errMsg);
         }
 
@@ -383,6 +413,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
 
         const approvedOrderId = data.orderID || latestOrderIdRef.current;
         setIsCapturing(true);
+        setCheckoutStep('verifying');
         setCheckoutError('');
 
         try {
@@ -391,6 +422,10 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               orderId: approvedOrderId,
+              productId: ctx.product.id,
+              productSlug: ctx.product.slug,
+              productName: ctx.product.name,
+              payerName: ctx.buyerName.trim(),
               payerEmail: ctx.buyerEmail.trim(),
               paymentMethod:
                 data.paymentSource === 'card'
@@ -399,20 +434,28 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
               subtotalUsd: ctx.pricing.subtotalUsd,
               taxAmountUsd: ctx.pricing.taxAmountUsd,
               totalUsd: ctx.pricing.totalUsd,
+              originUrl: window.location.origin,
             }),
           });
           const capData = (await capRes.json().catch(() => null)) as {
             ok?: boolean;
+            verified?: boolean;
+            verifiedViaPayPal?: boolean;
             orderId?: string;
             captureId?: string;
             payerEmail?: string;
+            payerName?: string;
             totalUsd?: number;
+            downloadToken?: string;
+            invoiceEmailSent?: boolean;
             paidAtMs?: number;
             error?: string;
           } | null;
 
-          if (!capRes.ok || !capData?.ok) {
-            throw new Error(capData?.error || 'PayPal capture failed.');
+          if (!capRes.ok || !capData?.ok || !capData?.verified) {
+            throw new Error(
+              capData?.error || 'PayPal did not confirm completed payment for this order.'
+            );
           }
 
           const finalOrderId = capData.orderId || approvedOrderId;
@@ -427,26 +470,39 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             taxAmountUsd: ctx.pricing.taxAmountUsd,
             totalUsd: capData.totalUsd ?? ctx.pricing.totalUsd,
             currency: 'USD',
-            buyerName: ctx.buyerName.trim() || 'Verified Buyer',
+            buyerName: ctx.buyerName.trim() || capData.payerName || 'Verified Buyer',
             buyerEmail: capData.payerEmail || ctx.buyerEmail.trim() || 'client@3drequests.com',
             paymentMethod:
               data.paymentSource === 'card'
                 ? 'PayPal Debit / Credit Card'
                 : 'PayPal Official Checkout',
             paidAtMs: capData.paidAtMs || Date.now(),
+            downloadToken: capData.downloadToken,
+            verifiedViaPayPal: Boolean(capData.verifiedViaPayPal),
+            invoiceEmailSent: Boolean(capData.invoiceEmailSent),
           };
 
           await recordProductOrderReceipt(receipt);
-          ctx.onPaymentSuccess(ctx.product.slug, finalOrderId);
+          setCheckoutStep('verified');
+          soundFX.playPowerup(true);
+          await waitWithCleanup(850);
+          if (isMountedRef.current) {
+            ctx.onPaymentSuccess(ctx.product.slug, finalOrderId, capData.downloadToken);
+          }
         } catch (err) {
+          setCheckoutStep('idle');
           setCheckoutError(
             err instanceof Error ? err.message : 'Payment could not be completed. Please retry.'
           );
-        } finally {
           setIsCapturing(false);
         }
       },
+      onCancel: () => {
+        setCheckoutStep('idle');
+        setCheckoutError('');
+      },
       onError: (err: unknown) => {
+        setCheckoutStep('idle');
         const msg = err instanceof Error ? err.message : String(err || '');
         if (/noack|postmessage|init/i.test(msg)) {
           triggerRetryOrFallback(
@@ -593,6 +649,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
 
     setValidationError('');
     setCheckoutError('');
+    setCheckoutStep('pending');
     setIsCreatingHostedLink(true);
     soundFX.playSelect();
 
@@ -649,6 +706,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
 
       window.location.assign(data.approvalUrl);
     } catch (err) {
+      setCheckoutStep('idle');
       setCheckoutError(
         err instanceof Error ? err.message : 'Unable to open live PayPal checkout link.'
       );
@@ -661,31 +719,42 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     setValidationError('');
     setCheckoutError('');
     setIsCapturing(true);
+    setCheckoutStep('pending');
     soundFX.playSelect();
 
     try {
-      const res = await fetch('/api/paypal/test-bypass-order', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId: product.id,
-          productSlug: product.slug,
-          productName: product.name,
-          subtotalUsd: pricing.subtotalUsd,
-          taxAmountUsd: pricing.taxAmountUsd,
-          totalUsd: pricing.totalUsd,
-          buyerName: buyerName.trim() || 'Studio QA Test',
-          buyerEmail: buyerEmail.trim(),
+      await waitWithCleanup(450);
+      if (!isMountedRef.current) return;
+      setCheckoutStep('verifying');
+
+      const [res] = await Promise.all([
+        fetch('/api/paypal/test-bypass-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productId: product.id,
+            productSlug: product.slug,
+            productName: product.name,
+            subtotalUsd: pricing.subtotalUsd,
+            taxAmountUsd: pricing.taxAmountUsd,
+            totalUsd: pricing.totalUsd,
+            buyerName: buyerName.trim() || 'Studio QA Test',
+            buyerEmail: buyerEmail.trim(),
+            originUrl: window.location.origin,
+          }),
         }),
-      });
+        waitWithCleanup(550),
+      ]);
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         orderId?: string;
         captureId?: string;
-        payerEmail?: string;
+        buyerEmail?: string;
         totalUsd?: number;
         paidAtMs?: number;
         paymentMethod?: string;
+        downloadToken?: string;
+        invoiceEmailSent?: boolean;
         error?: string;
       } | null;
 
@@ -705,24 +774,32 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
         totalUsd: data.totalUsd ?? pricing.totalUsd,
         currency: 'USD',
         buyerName: buyerName.trim() || 'Studio QA Test',
-        buyerEmail: data.payerEmail || buyerEmail.trim(),
+        buyerEmail: data.buyerEmail || buyerEmail.trim(),
         paymentMethod: data.paymentMethod || 'PayPal Official Checkout (QA Test)',
         paidAtMs: data.paidAtMs || Date.now(),
+        downloadToken: data.downloadToken,
+        verifiedViaPayPal: false,
+        invoiceEmailSent: Boolean(data.invoiceEmailSent),
       };
 
       await recordProductOrderReceipt(receipt);
-      onPaymentSuccess(product.slug, receipt.orderId);
+      setCheckoutStep('verified');
+      soundFX.playPowerup(true);
+      await waitWithCleanup(900);
+      if (isMountedRef.current) {
+        onPaymentSuccess(product.slug, receipt.orderId, data.downloadToken);
+      }
     } catch (err) {
+      setCheckoutStep('idle');
       setCheckoutError(
         err instanceof Error ? err.message : 'Test payment simulation failed.'
       );
-    } finally {
       setIsCapturing(false);
     }
   };
 
   const handleFreeUnlock = async () => {
-    if (!product || !pricing) return;
+    if (!product || !pricing || isCapturing) return;
     const cleanEmail = buyerEmail.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setValidationError('Please enter a valid email address so we can deliver your 3D files.');
@@ -730,26 +807,68 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
       return;
     }
     setValidationError('');
+    setCheckoutError('');
+    setIsCapturing(true);
+    setCheckoutStep('verifying');
     soundFX.playSelect();
-    const orderId = `FREE-${Date.now()}`;
-    const receipt: ProductOrderReceipt = {
-      orderId,
-      captureId: `FREE-RELEASE-${Date.now()}`,
-      productId: product.id,
-      productSlug: product.slug,
-      productName: product.name,
-      thumbnailUrl: product.thumbnailUrl,
-      subtotalUsd: 0,
-      taxAmountUsd: 0,
-      totalUsd: 0,
-      currency: 'USD',
-      buyerName: buyerName.trim() || 'Studio Client',
-      buyerEmail: cleanEmail,
-      paymentMethod: 'Complimentary Studio Delivery',
-      paidAtMs: Date.now(),
-    };
-    await recordProductOrderReceipt(receipt);
-    onPaymentSuccess(product.slug, orderId);
+    try {
+      const res = await fetch('/api/paypal/claim-free-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: product.id,
+          productSlug: product.slug,
+          productName: product.name,
+          buyerName: buyerName.trim() || 'Studio Client',
+          buyerEmail: cleanEmail,
+          originUrl: window.location.origin,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        orderId?: string;
+        captureId?: string;
+        downloadToken?: string;
+        invoiceEmailSent?: boolean;
+        paidAtMs?: number;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok || !data.orderId) {
+        throw new Error(data?.error || 'Could not claim complimentary download.');
+      }
+
+      const receipt: ProductOrderReceipt = {
+        orderId: data.orderId,
+        captureId: data.captureId || `FREE-RELEASE-${Date.now()}`,
+        productId: product.id,
+        productSlug: product.slug,
+        productName: product.name,
+        thumbnailUrl: product.thumbnailUrl,
+        subtotalUsd: 0,
+        taxAmountUsd: 0,
+        totalUsd: 0,
+        currency: 'USD',
+        buyerName: buyerName.trim() || 'Studio Client',
+        buyerEmail: cleanEmail,
+        paymentMethod: 'Complimentary Studio Delivery',
+        paidAtMs: data.paidAtMs || Date.now(),
+        downloadToken: data.downloadToken,
+        invoiceEmailSent: Boolean(data.invoiceEmailSent),
+      };
+      await recordProductOrderReceipt(receipt);
+      setCheckoutStep('verified');
+      soundFX.playPowerup(true);
+      await waitWithCleanup(750);
+      if (isMountedRef.current) {
+        onPaymentSuccess(product.slug, data.orderId, data.downloadToken);
+      }
+    } catch (err) {
+      setCheckoutStep('idle');
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Could not unlock free 3D download.'
+      );
+      setIsCapturing(false);
+    }
   };
 
   if (isLoading) {
@@ -980,22 +1099,173 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
 
             {/* Official PayPal Checkout Area */}
             <div className="space-y-3 pt-1">
+              {/* 3-Stage Visual Checkout Progress Stepper */}
+              <div
+                data-testid="checkout-progress-stepper"
+                data-stage={checkoutStep}
+                aria-label="Checkout verification progress"
+                className="rounded-[12px] bg-[#121218] border border-white/10 px-3 py-2.5 space-y-2"
+              >
+                <div className="grid grid-cols-3 items-start relative">
+                  {/* Connector Tracks */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-[11px] left-[16.67%] right-[16.67%] h-[2px] bg-white/10 overflow-hidden rounded-full"
+                  >
+                    <div
+                      className={`h-full transition-all duration-500 ${
+                        checkoutStep === 'verified'
+                          ? 'w-full bg-gradient-to-r from-amber-400 via-[#22d3ee] to-emerald-400'
+                          : checkoutStep === 'verifying'
+                          ? 'w-1/2 bg-gradient-to-r from-amber-400 to-[#22d3ee]'
+                          : checkoutStep === 'pending'
+                          ? 'w-[18%] bg-amber-400'
+                          : 'w-0'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Step 1: Payment Pending */}
+                  <div className="relative z-10 flex flex-col items-center gap-1.5 text-center px-1">
+                    <div
+                      data-testid="stepper-step-pending"
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-mono font-bold transition-all duration-300 ${
+                        checkoutStep === 'verifying' || checkoutStep === 'verified'
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                          : checkoutStep === 'pending'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.35)] animate-pulse'
+                          : 'bg-[#1a1a24] border-white/25 text-[#d4d2dc]'
+                      }`}
+                    >
+                      {checkoutStep === 'verifying' || checkoutStep === 'verified' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        '1'
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono leading-tight transition-colors ${
+                        checkoutStep === 'pending'
+                          ? 'text-amber-300 font-semibold'
+                          : checkoutStep === 'verifying' || checkoutStep === 'verified'
+                          ? 'text-emerald-300'
+                          : 'text-[#c7c4d4]'
+                      }`}
+                    >
+                      Payment Pending
+                    </span>
+                  </div>
+
+                  {/* Step 2: Verifying... */}
+                  <div className="relative z-10 flex flex-col items-center gap-1.5 text-center px-1">
+                    <div
+                      data-testid="stepper-step-verifying"
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-mono font-bold transition-all duration-300 ${
+                        checkoutStep === 'verified'
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                          : checkoutStep === 'verifying'
+                          ? 'bg-[#22d3ee]/20 border-[#22d3ee] text-[#22d3ee] shadow-[0_0_14px_rgba(34,211,238,0.4)]'
+                          : 'bg-[#14141c] border-white/12 text-[#6e6b7c]'
+                      }`}
+                    >
+                      {checkoutStep === 'verified' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : checkoutStep === 'verifying' ? (
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                      ) : (
+                        '2'
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono leading-tight transition-colors ${
+                        checkoutStep === 'verifying'
+                          ? 'text-[#22d3ee] font-semibold'
+                          : checkoutStep === 'verified'
+                          ? 'text-emerald-300'
+                          : 'text-[#6e6b7c]'
+                      }`}
+                    >
+                      Verifying...
+                    </span>
+                  </div>
+
+                  {/* Step 3: Verified/Download Ready */}
+                  <div className="relative z-10 flex flex-col items-center gap-1.5 text-center px-1">
+                    <div
+                      data-testid="stepper-step-verified"
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-mono font-bold transition-all duration-300 ${
+                        checkoutStep === 'verified'
+                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.45)]'
+                          : 'bg-[#14141c] border-white/12 text-[#6e6b7c]'
+                      }`}
+                    >
+                      {checkoutStep === 'verified' ? (
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      ) : (
+                        '3'
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono leading-tight transition-colors ${
+                        checkoutStep === 'verified'
+                          ? 'text-emerald-300 font-semibold'
+                          : 'text-[#6e6b7c]'
+                      }`}
+                    >
+                      Verified/Download Ready
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {pricing.totalUsd <= 0 ? (
                 <button
                   type="button"
+                  disabled={isCapturing}
                   onClick={handleFreeUnlock}
-                  className="w-full h-12 rounded-[10px] bg-[#fe1e34] hover:bg-[#e1192d] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full h-12 rounded-[10px] bg-[#fe1e34] hover:bg-[#e1192d] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>Unlock Free Download</span>
+                  <span>
+                    {checkoutStep === 'verified'
+                      ? 'Verified/Download Ready — Redirecting...'
+                      : isCapturing
+                      ? 'Verifying...'
+                      : 'Unlock Free Download'}
+                  </span>
                 </button>
               ) : (
                 <div className="space-y-2.5">
                   <div className="rounded-[12px] bg-[#121218] border border-white/10 p-2.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                     {isCapturing && (
-                      <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-mono text-[#22d3ee]">
-                        <div className="w-4 h-4 rounded-full border-2 border-[#22d3ee]/30 border-t-[#22d3ee] animate-spin" />
-                        <span>Verifying PayPal payment & preparing download...</span>
+                      <div
+                        data-testid="checkout-status-banner"
+                        className={`flex items-center justify-center gap-2 py-2.5 text-xs font-mono ${
+                          checkoutStep === 'verified'
+                            ? 'text-emerald-300'
+                            : checkoutStep === 'pending'
+                            ? 'text-amber-300'
+                            : 'text-[#22d3ee]'
+                        }`}
+                      >
+                        {checkoutStep === 'verified' ? (
+                          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : (
+                          <div
+                            className={`w-4 h-4 rounded-full border-2 animate-spin ${
+                              checkoutStep === 'pending'
+                                ? 'border-amber-400/30 border-t-amber-400'
+                                : 'border-[#22d3ee]/30 border-t-[#22d3ee]'
+                            }`}
+                          />
+                        )}
+                        <span>
+                          {checkoutStep === 'verified'
+                            ? 'Verified/Download Ready — opening Download Vault...'
+                            : checkoutStep === 'pending'
+                            ? 'Payment Pending — awaiting authorization...'
+                            : 'Verifying PayPal payment & preparing download...'}
+                        </span>
                       </div>
                     )}
 

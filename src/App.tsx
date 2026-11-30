@@ -66,6 +66,7 @@ interface ParsedRoute {
   page: PageType;
   productSlug?: string;
   orderId?: string | null;
+  downloadToken?: string | null;
   ppCapture?: boolean;
 }
 
@@ -84,6 +85,7 @@ function parseRouteFromRaw(raw: string, extraSearch = ''): ParsedRoute | null {
     const slug = decodeURIComponent(cleaned.slice('download/'.length).trim());
     const resolvedOrderId =
       hashParams.get('order') || searchParams.get('token') || hashParams.get('token');
+    const resolvedDownloadToken = hashParams.get('dt') || searchParams.get('dt');
     const isPpCapture =
       hashParams.get('pp_capture') === '1' || searchParams.get('pp_capture') === '1';
     if (slug) {
@@ -91,6 +93,7 @@ function parseRouteFromRaw(raw: string, extraSearch = ''): ParsedRoute | null {
         page: 'download',
         productSlug: slug,
         orderId: resolvedOrderId,
+        downloadToken: resolvedDownloadToken,
         ppCapture: isPpCapture,
       };
     }
@@ -100,8 +103,9 @@ function parseRouteFromRaw(raw: string, extraSearch = ''): ParsedRoute | null {
   if (searchParams.get('pp_capture') === '1' && searchParams.get('slug')) {
     const slug = decodeURIComponent(searchParams.get('slug') || '').trim();
     const token = searchParams.get('token');
+    const dt = searchParams.get('dt');
     if (slug) {
-      return { page: 'download', productSlug: slug, orderId: token, ppCapture: true };
+      return { page: 'download', productSlug: slug, orderId: token, downloadToken: dt, ppCapture: true };
     }
   }
 
@@ -152,6 +156,9 @@ function StudioAppShell() {
   );
   const [activeOrderId, setActiveOrderId] = useState<string | null>(
     initialRoute.orderId || null
+  );
+  const [activeDownloadToken, setActiveDownloadToken] = useState<string | null>(
+    initialRoute.downloadToken || null
   );
   const [activePpCapture, setActivePpCapture] = useState<boolean>(
     Boolean(initialRoute.ppCapture)
@@ -296,6 +303,7 @@ function StudioAppShell() {
         }
         if (next.page === 'download') {
           setActiveOrderId(next.orderId || null);
+          setActiveDownloadToken(next.downloadToken || null);
           setActivePpCapture(Boolean(next.ppCapture));
           setShowSplash(false);
         } else if (next.page === 'product') {
@@ -341,16 +349,20 @@ function StudioAppShell() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenDownloadPage = (slug: string, orderId?: string) => {
-    const resolvedOrderId = orderId || `ORD-${Date.now()}`;
+  const handleOpenDownloadPage = (slug: string, orderId?: string, downloadToken?: string) => {
+    const resolvedOrderId = orderId || '';
     setShowSplash(false);
     setActiveProductSlug(slug);
-    setActiveOrderId(resolvedOrderId);
+    setActiveOrderId(resolvedOrderId || null);
+    setActiveDownloadToken(downloadToken || null);
     setActivePpCapture(false);
     setCurrentPage('download');
-    window.location.hash = `download/${encodeURIComponent(slug)}?order=${encodeURIComponent(
-      resolvedOrderId
-    )}`;
+    const queryParts: string[] = [];
+    if (resolvedOrderId) queryParts.push(`order=${encodeURIComponent(resolvedOrderId)}`);
+    if (downloadToken) queryParts.push(`dt=${encodeURIComponent(downloadToken)}`);
+    window.location.hash = `download/${encodeURIComponent(slug)}${
+      queryParts.length ? `?${queryParts.join('&')}` : ''
+    }`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -503,6 +515,7 @@ function StudioAppShell() {
                 <ProductDownloadPage
                   productSlug={activeProductSlug}
                   orderId={activeOrderId}
+                  downloadToken={activeDownloadToken}
                   ppCapture={activePpCapture}
                   onNavigate={handleNavigate}
                   onOpenProduct={handleOpenProductPage}

@@ -4,11 +4,13 @@ import {
   DEFAULT_REQUEST_RECIPIENT_EMAIL,
   encodeUtf8Base64Url,
   escapeHtml,
+  formatBuyerInvoiceEmail,
+  formatClientConfirmationEmail,
   formatClientRequestEmail,
   sanitizeClientRequestForFirestore,
   sanitizeEmailHeader,
 } from './gmailService.ts';
-import type { ClientRequestRecord } from '../types.ts';
+import type { ClientRequestRecord, ProductOrderReceipt } from '../types.ts';
 
 test('escapeHtml & sanitizeEmailHeader prevent XSS and CRLF header injection', () => {
   assert.equal(
@@ -89,3 +91,61 @@ test('sanitizeClientRequestForFirestore bounds fields and forces safe initial st
   assert.equal(sanitized.addons.length, 20);
   assert.equal(sanitized.projectDescription.length, 4000);
 });
+
+test('formatClientConfirmationEmail addresses submitter safely with info@3drequests.com reply-to', () => {
+  const sample: ClientRequestRecord = {
+    id: 'req-999-1',
+    referenceCode: 'REQ-999001',
+    source: 'contact-form',
+    sectorId: 'character',
+    sectorLabel: 'Character Art',
+    projectType: 'Character Art',
+    budgetRange: '$1,500 – $3,000',
+    desiredTimeline: '2 Weeks',
+    projectDescription: 'Sculpt custom cyber samurai bust <img src=x onerror=alert(1)>',
+    requiresNda: false,
+    name: 'Omar',
+    email: 'omar@clientstudio.com',
+    status: 'new',
+    emailStatus: 'pending',
+    emailedTo: 'info@3drequests.com',
+    createdAtMs: Date.UTC(2026, 10, 29, 12, 0, 0),
+  };
+
+  const confirmation = formatClientConfirmationEmail(sample, 'info@3drequests.com');
+  assert.equal(confirmation.to, 'omar@clientstudio.com');
+  assert.equal(confirmation.replyTo, 'info@3drequests.com');
+  assert.ok(confirmation.subject.includes('REQ-999001'));
+  assert.ok(confirmation.htmlBody.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(!confirmation.htmlBody.includes('<img src=x'));
+});
+
+test('formatBuyerInvoiceEmail renders verified totals, capture ID, and download vault URL', () => {
+  const receipt: ProductOrderReceipt = {
+    orderId: '8PP12345XY678901Z',
+    captureId: 'CAP-99887766',
+    productId: 'chrono-mecha-helm',
+    productSlug: 'chrono-mecha-helm',
+    productName: 'Chrono Mecha Helm',
+    subtotalUsd: 80,
+    taxAmountUsd: 9,
+    totalUsd: 89,
+    currency: 'USD',
+    buyerName: 'Tariq Hassan',
+    buyerEmail: 'tariq@buyer.io',
+    paymentMethod: 'PayPal Official Checkout',
+    paidAtMs: Date.UTC(2026, 10, 29, 14, 0, 0),
+  };
+
+  const downloadUrl =
+    'https://3drequests.com/#download/chrono-mecha-helm?order=8PP12345XY678901Z&dt=signedtoken';
+  const invoice = formatBuyerInvoiceEmail(receipt, downloadUrl, 'info@3drequests.com');
+
+  assert.equal(invoice.to, 'tariq@buyer.io');
+  assert.equal(invoice.replyTo, 'info@3drequests.com');
+  assert.ok(invoice.subject.includes('Chrono Mecha Helm'));
+  assert.ok(invoice.htmlBody.includes('$89.00 USD'));
+  assert.ok(invoice.htmlBody.includes('CAP-99887766'));
+  assert.ok(invoice.htmlBody.includes('dt=signedtoken'));
+});
+

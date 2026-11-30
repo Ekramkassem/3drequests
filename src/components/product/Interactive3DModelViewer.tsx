@@ -750,8 +750,13 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
           loadedBytes: 0,
           totalBytes: 0,
         });
+        const errMsg = err instanceof Error ? err.message : '';
+        const isMissingTempLocal =
+          url?.includes('/api/products/local-model/') && /404|not found/i.test(errMsg);
         setLoadNotice(
-          'External 3D file could not stream right now · Showing studio preview'
+          isMissingTempLocal
+            ? '3D file expired from temporary storage — re-upload to Cloud/Drive in CRM · Showing template preview'
+            : 'External 3D file could not stream right now · Showing studio preview'
         );
       }
     }

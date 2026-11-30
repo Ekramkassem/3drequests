@@ -189,9 +189,9 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                       <span className="text-[#fcfcfc] font-semibold">
                         {submittedRecord.sectorLabel}
                       </span>{' '}
-                      has been logged for review. We reply to{' '}
+                      has been logged for review. We&apos;ve sent an instant confirmation copy to{' '}
                       <span className="text-[#fcfcfc] font-semibold">{submittedRecord.email}</span>{' '}
-                      within 12 business hours.
+                      and will follow up within 12 business hours.
                     </p>
                   </div>
                 </div>

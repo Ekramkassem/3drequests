@@ -1,4 +1,4 @@
-import type { ClientRequestRecord } from '../types.ts';
+import type { ClientRequestRecord, ProductOrderReceipt } from '../types.ts';
 
 export const DEFAULT_REQUEST_RECIPIENT_EMAIL = 'yosiffathy2012@gmail.com';
 
@@ -496,3 +496,260 @@ export async function sendGmailMessage(
 
   return res.json();
 }
+
+export interface FormattedTransactionalEmail {
+  to: string;
+  replyTo: string;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+}
+
+export function formatClientConfirmationEmail(
+  req: ClientRequestRecord,
+  studioContactEmail = 'info@3drequests.com'
+): FormattedTransactionalEmail {
+  const to = sanitizeEmailHeader(req.email || '');
+  const replyTo = sanitizeEmailHeader(studioContactEmail);
+  const safeClientName = escapeHtml(req.name || 'Valued Client');
+  const safeRef = escapeHtml(req.referenceCode || 'REQ-000000');
+  const safeSector = escapeHtml(req.sectorLabel || req.projectType || 'Custom 3D Design');
+  const safeProjectType = escapeHtml(req.projectType || req.sectorLabel || '3D Modeling');
+  const safeBudget = escapeHtml(req.budgetRange || 'Custom Quote');
+  const safeTimeline = escapeHtml(req.desiredTimeline || 'Standard Sprint');
+  const safeStudioEmail = escapeHtml(studioContactEmail);
+  const safeBriefSnippet = escapeHtml((req.projectDescription || '').slice(0, 600)).replace(
+    /\n/g,
+    '<br />'
+  );
+
+  const subject = `[3D Requests · ${req.referenceCode}] We Received Your Design Request (${sanitizeEmailHeader(
+    req.sectorLabel || req.projectType || '3D Project'
+  )})`;
+
+  const textBody = [
+    `Hello ${req.name || 'there'},`,
+    ``,
+    `Thank you for reaching out to 3D Requests Studio! We have received your project request and logged it under reference code ${req.referenceCode}.`,
+    ``,
+    `REQUEST SUMMARY`,
+    `---------------`,
+    `Reference Code:  ${req.referenceCode}`,
+    `Service / Sector: ${req.sectorLabel || req.projectType}`,
+    `Budget Range:    ${req.budgetRange || 'Custom'}`,
+    `Timeline:        ${req.desiredTimeline || 'Standard'}`,
+    req.requiresNda ? `NDA Protection:  Mutual NDA requested` : null,
+    ``,
+    `What happens next?`,
+    `Our senior 3D engineering team is reviewing your brief and reference specifications. You will receive a direct response from ${studioContactEmail} with scope confirmation, milestone dates, and next steps.`,
+    ``,
+    `Best regards,`,
+    `3D Requests Studio`,
+    `${studioContactEmail} · https://3drequests.com`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+
+  const htmlBody = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background-color:#08080a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#fcfcfc;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:620px;margin:0 auto;background-color:#111013;border:1px solid #282628;border-radius:16px;overflow:hidden;">
+      <tr>
+        <td style="padding:28px 32px;background:linear-gradient(135deg,#1b1012 0%,#100f12 70%);border-bottom:1px solid #282628;">
+          <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#fe1e34;font-weight:700;margin-bottom:8px;">
+            3D REQUESTS STUDIO &middot; CONFIRMATION ${safeRef}
+          </div>
+          <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:800;color:#fcfcfc;">
+            Your 3D Design Request Is Confirmed
+          </h1>
+          <p style="margin:10px 0 0;font-size:14px;line-height:1.6;color:#d4d2d8;">
+            Hi ${safeClientName}, thank you for contacting us. Our studio engineers have received your brief and assigned tracking reference <strong style="color:#ffffff;">${safeRef}</strong>.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:24px 32px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;background:#0b0b0d;border:1px solid #242224;border-radius:12px;">
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;width:36%;">Reference</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;font-weight:700;color:#22d3ee;">${safeRef}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Discipline</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;font-weight:600;color:#fcfcfc;">${safeSector} <span style="color:#7c798a;font-size:12px;">(${safeProjectType})</span></td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Budget Range</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;color:#fcfcfc;">${safeBudget}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Target Timeline</td>
+              <td style="padding:11px 16px;font-size:14px;color:#fcfcfc;">${safeTimeline}</td>
+            </tr>
+          </table>
+
+          <div style="margin-top:18px;padding:16px 18px;background:#0b0b0d;border:1px solid #242224;border-left:3px solid #fe1e34;border-radius:10px;">
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.3px;color:#fe1e34;font-weight:700;margin-bottom:6px;">Summary Received</div>
+            <div style="font-size:13px;line-height:1.6;color:#d4d2d8;">${safeBriefSnippet}</div>
+          </div>
+
+          <p style="margin:20px 0 0;font-size:13px;line-height:1.6;color:#b5b2c2;">
+            We will review your specifications and respond directly from <a href="mailto:${safeStudioEmail}" style="color:#22d3ee;text-decoration:none;">${safeStudioEmail}</a>. You can reply directly to this email anytime with additional CAD files or reference imagery.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:16px 32px;background:#0a0a0c;border-top:1px solid #201e20;font-size:11px;color:#7c798a;">
+          3D Requests Studio &middot; ${safeStudioEmail} &middot; https://3drequests.com
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  return {
+    to,
+    replyTo,
+    subject,
+    textBody,
+    htmlBody,
+  };
+}
+
+export function formatBuyerInvoiceEmail(
+  receipt: ProductOrderReceipt,
+  downloadVaultUrl: string,
+  studioContactEmail = 'info@3drequests.com'
+): FormattedTransactionalEmail {
+  const to = sanitizeEmailHeader(receipt.buyerEmail || '');
+  const replyTo = sanitizeEmailHeader(studioContactEmail);
+  const safeBuyerName = escapeHtml(receipt.buyerName || 'Valued Client');
+  const safeProductName = escapeHtml(receipt.productName || '3D Studio Asset');
+  const safeOrderId = escapeHtml(receipt.orderId);
+  const safeCaptureId = escapeHtml(receipt.captureId || receipt.orderId);
+  const safeMethod = escapeHtml(receipt.paymentMethod || 'PayPal Official Checkout');
+  const safePaidDate = escapeHtml(new Date(receipt.paidAtMs || Date.now()).toUTCString());
+  const safeStudioEmail = escapeHtml(studioContactEmail);
+
+  let safeDownloadHref = 'https://3drequests.com';
+  try {
+    const parsed = new URL(downloadVaultUrl);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      safeDownloadHref = parsed.toString();
+    }
+  } catch {
+    safeDownloadHref = 'https://3drequests.com';
+  }
+  const escapedHref = escapeHtml(safeDownloadHref);
+
+  const subtotalStr = `$${(Number(receipt.subtotalUsd) || 0).toFixed(2)}`;
+  const taxStr = `$${(Number(receipt.taxAmountUsd) || 0).toFixed(2)}`;
+  const totalStr = `$${(Number(receipt.totalUsd) || 0).toFixed(2)} USD`;
+
+  const subject = `[3D Requests · Invoice] ${sanitizeEmailHeader(
+    receipt.productName
+  )} (${sanitizeEmailHeader(receipt.orderId)})`;
+
+  const textBody = [
+    `3D REQUESTS STUDIO — OFFICIAL PAYMENT INVOICE & 3D DOWNLOAD VAULT`,
+    `===================================================================`,
+    `Thank you, ${receipt.buyerName || 'Valued Client'}! Your PayPal payment has been verified.`,
+    ``,
+    `INVOICE DETAILS`,
+    `---------------`,
+    `Product:          ${receipt.productName}`,
+    `Order ID:         ${receipt.orderId}`,
+    `PayPal Capture:   ${receipt.captureId}`,
+    `Payment Method:   ${receipt.paymentMethod}`,
+    `Date (UTC):       ${new Date(receipt.paidAtMs || Date.now()).toUTCString()}`,
+    `Subtotal:         ${subtotalStr}`,
+    `Tax / Fees:       ${taxStr}`,
+    `Total Paid:       ${totalStr}`,
+    ``,
+    `INSTANT 3D DOWNLOAD VAULT LINK`,
+    `------------------------------`,
+    `${safeDownloadHref}`,
+    ``,
+    `Need help? Reply directly to ${studioContactEmail}.`,
+    `3D Requests Studio · https://3drequests.com`,
+  ].join('\n');
+
+  const htmlBody = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background-color:#08080a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#fcfcfc;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:620px;margin:0 auto;background-color:#111013;border:1px solid #282628;border-radius:16px;overflow:hidden;">
+      <tr>
+        <td style="padding:28px 32px;background:linear-gradient(135deg,#0f1d18 0%,#100f13 75%);border-bottom:1px solid #282628;">
+          <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#34d399;font-weight:700;margin-bottom:8px;">
+            PAYMENT VERIFIED &middot; OFFICIAL INVOICE
+          </div>
+          <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:800;color:#fcfcfc;">
+            Your 3D Model Is Unlocked
+          </h1>
+          <p style="margin:10px 0 0;font-size:14px;line-height:1.6;color:#d4d2d8;">
+            Thank you, ${safeBuyerName}. PayPal confirmed your payment for <strong style="color:#ffffff;">${safeProductName}</strong>. Use the verified link below anytime to download your 3D files.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:24px 32px;">
+          <div style="margin-bottom:22px;text-align:center;">
+            <a href="${escapedHref}" style="display:inline-block;padding:14px 28px;border-radius:10px;background:#fe1e34;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">
+              Open 3D Download Vault &rarr;
+            </a>
+          </div>
+
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;background:#0b0b0d;border:1px solid #242224;border-radius:12px;">
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;width:38%;">Product</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;font-weight:700;color:#fcfcfc;">${safeProductName}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Order ID</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;font-family:monospace;color:#22d3ee;">${safeOrderId}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">PayPal Capture ID</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;font-family:monospace;color:#d4d2d8;">${safeCaptureId}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Payment Method</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;color:#d4d2d8;">${safeMethod}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Paid At (UTC)</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:12px;color:#b5b2c2;">${safePaidDate}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Subtotal &amp; Tax</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;color:#d4d2d8;">${subtotalStr} + ${taxStr} tax</td>
+            </tr>
+            <tr>
+              <td style="padding:12px 16px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Total Paid</td>
+              <td style="padding:12px 16px;font-size:16px;font-weight:800;color:#34d399;">${totalStr}</td>
+            </tr>
+          </table>
+
+          <p style="margin:18px 0 0;font-size:12px;line-height:1.6;color:#9b98a6;word-break:break-all;">
+            Direct Vault URL: <a href="${escapedHref}" style="color:#22d3ee;text-decoration:none;">${escapedHref}</a>
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:16px 32px;background:#0a0a0c;border-top:1px solid #201e20;font-size:11px;color:#7c798a;">
+          3D Requests Studio &middot; Support: ${safeStudioEmail} &middot; https://3drequests.com
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  return {
+    to,
+    replyTo,
+    subject,
+    textBody,
+    htmlBody,
+  };
+}
+

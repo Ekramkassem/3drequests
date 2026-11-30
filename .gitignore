@@ -9,3 +9,8 @@ coverage/
 .aistudio/
 .antigravity/
 public/assets/aistudio/*.html
+.studio-gmail-relay.json
+.studio-verified-orders.json
+.studio-download-secret
+.studio-3d-uploads/
+.studio-drive-cache/

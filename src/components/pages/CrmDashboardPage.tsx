@@ -951,9 +951,9 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
   const handleTestPermanentRelay = async () => {
     const res = await testPermanentRelay(recipientEmailOverride);
     if (res.ok) {
-      showToast('success', `Test email sent via Permanent Gmail SMTP to ${res.emailedTo}`);
+      showToast('success', `Test email sent via 24/7 Studio SMTP to ${res.emailedTo}`);
     } else {
-      showToast('error', res.error || 'Permanent Gmail SMTP test failed.');
+      showToast('error', res.error || '24/7 Studio SMTP test failed.');
     }
   };
 
@@ -2915,14 +2915,18 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                         <Mail className="w-3.5 h-3.5" />
                         <span>
                           {permanentRelayActive
-                            ? `Permanent 24/7 Gmail SMTP Active: ${connectedGmailEmail || 'Configured'}`
+                            ? `24/7 Studio SMTP Active (${
+                                connectedGmailEmail && !connectedGmailEmail.endsWith('@gmail.com')
+                                  ? 'Spacemail'
+                                  : 'SMTP'
+                              }): ${connectedGmailEmail || 'Configured'}`
                             : backgroundRelayActive && connectedGmailEmail
                             ? `Temporary Session Relay (Expires ~1h): ${connectedGmailEmail}`
                             : connectedGmailEmail
                             ? `Connected: ${connectedGmailEmail}`
                             : gmailAccessToken || backgroundRelayActive
                             ? 'Auto-Send Relay Active'
-                            : 'Permanent Gmail Relay Not Configured'}
+                            : 'Permanent Email Relay Not Configured'}
                         </span>
                       </span>
 
@@ -2932,7 +2936,7 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                           type="email"
                           value={recipientEmailOverride}
                           onChange={(e) => setRecipientEmailOverride(e.target.value)}
-                          aria-label="Target studio Gmail address"
+                          aria-label="Target studio notification email address"
                           className="bg-transparent text-xs font-mono text-[#fcfcfc] focus:outline-none w-48"
                         />
                         <button
@@ -2946,8 +2950,8 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
                     </div>
                     <p className="text-[11px] font-mono text-[#8e8d8d]">
                       {permanentRelayActive
-                        ? `Permanent 24/7 delivery is ON — every client submission is emailed to ${recipientEmailOverride || defaultRecipientEmail} even when you are logged out or the server restarts.`
-                        : `For once-in-a-lifetime 24/7 delivery without logging in, set GMAIL_SMTP_USER and GMAIL_SMTP_APP_PASSWORD in your environment secrets (Google App Password).`}
+                        ? `Permanent 24/7 delivery is ON — client briefs go to ${recipientEmailOverride || defaultRecipientEmail}, clients receive auto-confirmations, and PayPal buyers receive invoices + download links from ${connectedGmailEmail || 'studio mailbox'}.`
+                        : `Configure SMTP_HOST, SMTP_USER, and SMTP_PASS (Spacemail) or Gmail App Password in your server environment for 24/7 client confirmations and buyer invoices.`}
                     </p>
                   </div>
 

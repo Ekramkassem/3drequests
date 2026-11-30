@@ -3,6 +3,7 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import fs from "fs";
+import crypto2 from "crypto";
 import { fileURLToPath } from "url";
 import nodemailer from "nodemailer";
 import { initializeApp, getApps, getApp } from "firebase-admin/app";
@@ -329,6 +330,233 @@ function formatClientRequestEmail(req, recipientEmail = DEFAULT_REQUEST_RECIPIEN
     mailtoHref
   };
 }
+function formatClientConfirmationEmail(req, studioContactEmail = "info@3drequests.com") {
+  const to = sanitizeEmailHeader(req.email || "");
+  const replyTo = sanitizeEmailHeader(studioContactEmail);
+  const safeClientName = escapeHtml(req.name || "Valued Client");
+  const safeRef = escapeHtml(req.referenceCode || "REQ-000000");
+  const safeSector = escapeHtml(req.sectorLabel || req.projectType || "Custom 3D Design");
+  const safeProjectType = escapeHtml(req.projectType || req.sectorLabel || "3D Modeling");
+  const safeBudget = escapeHtml(req.budgetRange || "Custom Quote");
+  const safeTimeline = escapeHtml(req.desiredTimeline || "Standard Sprint");
+  const safeStudioEmail = escapeHtml(studioContactEmail);
+  const safeBriefSnippet = escapeHtml((req.projectDescription || "").slice(0, 600)).replace(
+    /\n/g,
+    "<br />"
+  );
+  const subject = `[3D Requests \xB7 ${req.referenceCode}] We Received Your Design Request (${sanitizeEmailHeader(
+    req.sectorLabel || req.projectType || "3D Project"
+  )})`;
+  const textBody = [
+    `Hello ${req.name || "there"},`,
+    ``,
+    `Thank you for reaching out to 3D Requests Studio! We have received your project request and logged it under reference code ${req.referenceCode}.`,
+    ``,
+    `REQUEST SUMMARY`,
+    `---------------`,
+    `Reference Code:  ${req.referenceCode}`,
+    `Service / Sector: ${req.sectorLabel || req.projectType}`,
+    `Budget Range:    ${req.budgetRange || "Custom"}`,
+    `Timeline:        ${req.desiredTimeline || "Standard"}`,
+    req.requiresNda ? `NDA Protection:  Mutual NDA requested` : null,
+    ``,
+    `What happens next?`,
+    `Our senior 3D engineering team is reviewing your brief and reference specifications. You will receive a direct response from ${studioContactEmail} with scope confirmation, milestone dates, and next steps.`,
+    ``,
+    `Best regards,`,
+    `3D Requests Studio`,
+    `${studioContactEmail} \xB7 https://3drequests.com`
+  ].filter((line) => line !== null).join("\n");
+  const htmlBody = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background-color:#08080a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#fcfcfc;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:620px;margin:0 auto;background-color:#111013;border:1px solid #282628;border-radius:16px;overflow:hidden;">
+      <tr>
+        <td style="padding:28px 32px;background:linear-gradient(135deg,#1b1012 0%,#100f12 70%);border-bottom:1px solid #282628;">
+          <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#fe1e34;font-weight:700;margin-bottom:8px;">
+            3D REQUESTS STUDIO &middot; CONFIRMATION ${safeRef}
+          </div>
+          <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:800;color:#fcfcfc;">
+            Your 3D Design Request Is Confirmed
+          </h1>
+          <p style="margin:10px 0 0;font-size:14px;line-height:1.6;color:#d4d2d8;">
+            Hi ${safeClientName}, thank you for contacting us. Our studio engineers have received your brief and assigned tracking reference <strong style="color:#ffffff;">${safeRef}</strong>.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:24px 32px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;background:#0b0b0d;border:1px solid #242224;border-radius:12px;">
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;width:36%;">Reference</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;font-weight:700;color:#22d3ee;">${safeRef}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Discipline</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;font-weight:600;color:#fcfcfc;">${safeSector} <span style="color:#7c798a;font-size:12px;">(${safeProjectType})</span></td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Budget Range</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;color:#fcfcfc;">${safeBudget}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Target Timeline</td>
+              <td style="padding:11px 16px;font-size:14px;color:#fcfcfc;">${safeTimeline}</td>
+            </tr>
+          </table>
+
+          <div style="margin-top:18px;padding:16px 18px;background:#0b0b0d;border:1px solid #242224;border-left:3px solid #fe1e34;border-radius:10px;">
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.3px;color:#fe1e34;font-weight:700;margin-bottom:6px;">Summary Received</div>
+            <div style="font-size:13px;line-height:1.6;color:#d4d2d8;">${safeBriefSnippet}</div>
+          </div>
+
+          <p style="margin:20px 0 0;font-size:13px;line-height:1.6;color:#b5b2c2;">
+            We will review your specifications and respond directly from <a href="mailto:${safeStudioEmail}" style="color:#22d3ee;text-decoration:none;">${safeStudioEmail}</a>. You can reply directly to this email anytime with additional CAD files or reference imagery.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:16px 32px;background:#0a0a0c;border-top:1px solid #201e20;font-size:11px;color:#7c798a;">
+          3D Requests Studio &middot; ${safeStudioEmail} &middot; https://3drequests.com
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+  return {
+    to,
+    replyTo,
+    subject,
+    textBody,
+    htmlBody
+  };
+}
+function formatBuyerInvoiceEmail(receipt, downloadVaultUrl, studioContactEmail = "info@3drequests.com") {
+  const to = sanitizeEmailHeader(receipt.buyerEmail || "");
+  const replyTo = sanitizeEmailHeader(studioContactEmail);
+  const safeBuyerName = escapeHtml(receipt.buyerName || "Valued Client");
+  const safeProductName = escapeHtml(receipt.productName || "3D Studio Asset");
+  const safeOrderId = escapeHtml(receipt.orderId);
+  const safeCaptureId = escapeHtml(receipt.captureId || receipt.orderId);
+  const safeMethod = escapeHtml(receipt.paymentMethod || "PayPal Official Checkout");
+  const safePaidDate = escapeHtml(new Date(receipt.paidAtMs || Date.now()).toUTCString());
+  const safeStudioEmail = escapeHtml(studioContactEmail);
+  let safeDownloadHref = "https://3drequests.com";
+  try {
+    const parsed = new URL(downloadVaultUrl);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      safeDownloadHref = parsed.toString();
+    }
+  } catch {
+    safeDownloadHref = "https://3drequests.com";
+  }
+  const escapedHref = escapeHtml(safeDownloadHref);
+  const subtotalStr = `$${(Number(receipt.subtotalUsd) || 0).toFixed(2)}`;
+  const taxStr = `$${(Number(receipt.taxAmountUsd) || 0).toFixed(2)}`;
+  const totalStr = `$${(Number(receipt.totalUsd) || 0).toFixed(2)} USD`;
+  const subject = `[3D Requests \xB7 Invoice] ${sanitizeEmailHeader(
+    receipt.productName
+  )} (${sanitizeEmailHeader(receipt.orderId)})`;
+  const textBody = [
+    `3D REQUESTS STUDIO \u2014 OFFICIAL PAYMENT INVOICE & 3D DOWNLOAD VAULT`,
+    `===================================================================`,
+    `Thank you, ${receipt.buyerName || "Valued Client"}! Your PayPal payment has been verified.`,
+    ``,
+    `INVOICE DETAILS`,
+    `---------------`,
+    `Product:          ${receipt.productName}`,
+    `Order ID:         ${receipt.orderId}`,
+    `PayPal Capture:   ${receipt.captureId}`,
+    `Payment Method:   ${receipt.paymentMethod}`,
+    `Date (UTC):       ${new Date(receipt.paidAtMs || Date.now()).toUTCString()}`,
+    `Subtotal:         ${subtotalStr}`,
+    `Tax / Fees:       ${taxStr}`,
+    `Total Paid:       ${totalStr}`,
+    ``,
+    `INSTANT 3D DOWNLOAD VAULT LINK`,
+    `------------------------------`,
+    `${safeDownloadHref}`,
+    ``,
+    `Need help? Reply directly to ${studioContactEmail}.`,
+    `3D Requests Studio \xB7 https://3drequests.com`
+  ].join("\n");
+  const htmlBody = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background-color:#08080a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#fcfcfc;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:620px;margin:0 auto;background-color:#111013;border:1px solid #282628;border-radius:16px;overflow:hidden;">
+      <tr>
+        <td style="padding:28px 32px;background:linear-gradient(135deg,#0f1d18 0%,#100f13 75%);border-bottom:1px solid #282628;">
+          <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#34d399;font-weight:700;margin-bottom:8px;">
+            PAYMENT VERIFIED &middot; OFFICIAL INVOICE
+          </div>
+          <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:800;color:#fcfcfc;">
+            Your 3D Model Is Unlocked
+          </h1>
+          <p style="margin:10px 0 0;font-size:14px;line-height:1.6;color:#d4d2d8;">
+            Thank you, ${safeBuyerName}. PayPal confirmed your payment for <strong style="color:#ffffff;">${safeProductName}</strong>. Use the verified link below anytime to download your 3D files.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:24px 32px;">
+          <div style="margin-bottom:22px;text-align:center;">
+            <a href="${escapedHref}" style="display:inline-block;padding:14px 28px;border-radius:10px;background:#fe1e34;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">
+              Open 3D Download Vault &rarr;
+            </a>
+          </div>
+
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;background:#0b0b0d;border:1px solid #242224;border-radius:12px;">
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;width:38%;">Product</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:14px;font-weight:700;color:#fcfcfc;">${safeProductName}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Order ID</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;font-family:monospace;color:#22d3ee;">${safeOrderId}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">PayPal Capture ID</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;font-family:monospace;color:#d4d2d8;">${safeCaptureId}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Payment Method</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;color:#d4d2d8;">${safeMethod}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Paid At (UTC)</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:12px;color:#b5b2c2;">${safePaidDate}</td>
+            </tr>
+            <tr>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Subtotal &amp; Tax</td>
+              <td style="padding:11px 16px;border-bottom:1px solid #1e1c1e;font-size:13px;color:#d4d2d8;">${subtotalStr} + ${taxStr} tax</td>
+            </tr>
+            <tr>
+              <td style="padding:12px 16px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#8e8d8d;">Total Paid</td>
+              <td style="padding:12px 16px;font-size:16px;font-weight:800;color:#34d399;">${totalStr}</td>
+            </tr>
+          </table>
+
+          <p style="margin:18px 0 0;font-size:12px;line-height:1.6;color:#9b98a6;word-break:break-all;">
+            Direct Vault URL: <a href="${escapedHref}" style="color:#22d3ee;text-decoration:none;">${escapedHref}</a>
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:16px 32px;background:#0a0a0c;border-top:1px solid #201e20;font-size:11px;color:#7c798a;">
+          3D Requests Studio &middot; Support: ${safeStudioEmail} &middot; https://3drequests.com
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+  return {
+    to,
+    replyTo,
+    subject,
+    textBody,
+    htmlBody
+  };
+}
 
 // src/utils/driveProxyHelpers.ts
 var ALLOWED_DRIVE_HOSTS = /* @__PURE__ */ new Set([
@@ -437,11 +665,93 @@ function extractPayPalApprovalUrl(links) {
   return null;
 }
 
+// src/utils/paymentVerification.ts
+import crypto from "crypto";
+function normalizeSlugForToken(rawSlug) {
+  return String(rawSlug || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 80);
+}
+function signDownloadToken(orderId, productSlug, secret) {
+  const cleanOrder = String(orderId || "").trim();
+  const cleanSlug = normalizeSlugForToken(productSlug);
+  if (!cleanOrder || !cleanSlug || !secret) return "";
+  return crypto.createHmac("sha256", secret).update(`${cleanOrder}:${cleanSlug}`).digest("base64url");
+}
+function verifyDownloadToken(token, orderId, productSlug, secret) {
+  if (!token || !orderId || !productSlug || !secret) return false;
+  const expected = signDownloadToken(orderId, productSlug, secret);
+  if (!expected) return false;
+  const a = Buffer.from(token.trim(), "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+function validateCompletedPayPalCapture(orderPayload, expectedMinAmountUsd) {
+  if (!orderPayload || typeof orderPayload !== "object") {
+    return { ok: false, error: "Empty or invalid response from PayPal Orders API." };
+  }
+  const data = orderPayload;
+  const orderStatus = String(data.status || "").toUpperCase();
+  if (orderStatus !== "COMPLETED") {
+    return {
+      ok: false,
+      paypalStatus: orderStatus || "UNKNOWN",
+      error: `PayPal has not completed this payment yet (order status: ${orderStatus || "UNKNOWN"}).`
+    };
+  }
+  const unit = data.purchase_units?.[0];
+  const captures = unit?.payments?.captures || [];
+  const completedCapture = captures.find(
+    (c) => String(c?.status || "").toUpperCase() === "COMPLETED"
+  );
+  if (!completedCapture) {
+    const firstCaptureStatus = String(captures[0]?.status || "").toUpperCase();
+    return {
+      ok: false,
+      paypalStatus: firstCaptureStatus || orderStatus,
+      error: `PayPal funds capture is not finalized (capture status: ${firstCaptureStatus || "MISSING"}).`
+    };
+  }
+  const rawValue = completedCapture.amount?.value ?? unit?.amount?.value;
+  const capturedAmount = Number(rawValue);
+  if (!Number.isFinite(capturedAmount) || capturedAmount <= 0) {
+    return {
+      ok: false,
+      paypalStatus: "INVALID_AMOUNT",
+      error: "PayPal capture amount must be greater than $0.00 USD."
+    };
+  }
+  if (typeof expectedMinAmountUsd === "number" && Number.isFinite(expectedMinAmountUsd) && expectedMinAmountUsd > 0 && capturedAmount + 0.02 < expectedMinAmountUsd) {
+    return {
+      ok: false,
+      paypalStatus: "AMOUNT_MISMATCH",
+      error: `Captured PayPal amount ($${capturedAmount.toFixed(2)}) is below the required total ($${expectedMinAmountUsd.toFixed(2)}).`
+    };
+  }
+  const currency = String(
+    completedCapture.amount?.currency_code || unit?.amount?.currency_code || "USD"
+  ).toUpperCase();
+  const given = data.payer?.name?.given_name || "";
+  const surname = data.payer?.name?.surname || "";
+  const payerName = `${given} ${surname}`.trim();
+  return {
+    ok: true,
+    orderId: String(data.id || ""),
+    captureId: String(completedCapture.id || data.id || ""),
+    capturedAmount: Math.round(capturedAmount * 100) / 100,
+    currency,
+    payerEmail: typeof data.payer?.email_address === "string" ? data.payer.email_address.trim() : "",
+    payerName,
+    status: "COMPLETED"
+  };
+}
+
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var BOOTSTRAP_ADMIN_EMAIL = "yosiffathy2020@gmail.com";
 var GMAIL_RELAY_FILE = path.join(__dirname, ".studio-gmail-relay.json");
+var VERIFIED_ORDERS_FILE = path.join(__dirname, ".studio-verified-orders.json");
+var DOWNLOAD_SECRET_FILE = path.join(__dirname, ".studio-download-secret");
 var ENV_LOCAL_FILE = path.join(__dirname, ".env.local");
 function readLocalEnvOverrides() {
   const out = {};
@@ -543,16 +853,134 @@ async function verifyStudioAdminBearer(authHeader) {
     };
   }
 }
-function resolveGmailSmtpConfig() {
+function resolveDownloadHmacSecret() {
   const localEnv = readLocalEnvOverrides();
-  const user = (process.env.GMAIL_SMTP_USER || localEnv.GMAIL_SMTP_USER || "").trim();
-  const appPassword = (process.env.GMAIL_SMTP_APP_PASSWORD || localEnv.GMAIL_SMTP_APP_PASSWORD || "").replace(/\s+/g, "");
-  const envRecipient = (process.env.REQUEST_RECIPIENT_EMAIL || localEnv.REQUEST_RECIPIENT_EMAIL || "").trim();
-  const recipientEmail = envRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envRecipient) ? envRecipient : relayState.recipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL;
-  const configured = Boolean(
-    user && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user) && appPassword.length >= 12
+  const fromEnv = (process.env.DOWNLOAD_TOKEN_SECRET || localEnv.DOWNLOAD_TOKEN_SECRET || "").trim();
+  if (fromEnv.length >= 16) return fromEnv;
+  try {
+    if (fs.existsSync(DOWNLOAD_SECRET_FILE)) {
+      const existing = fs.readFileSync(DOWNLOAD_SECRET_FILE, "utf-8").trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto2.randomBytes(32).toString("hex");
+    fs.writeFileSync(DOWNLOAD_SECRET_FILE, generated, { mode: 384 });
+    return generated;
+  } catch {
+    return crypto2.createHash("sha256").update(`${firebase_applet_config_default.projectId || "studio"}:${BOOTSTRAP_ADMIN_EMAIL}:download`).digest("hex");
+  }
+}
+var DOWNLOAD_HMAC_SECRET = resolveDownloadHmacSecret();
+function loadVerifiedOrdersLedger() {
+  const map = /* @__PURE__ */ new Map();
+  try {
+    if (fs.existsSync(VERIFIED_ORDERS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(VERIFIED_ORDERS_FILE, "utf-8"));
+      if (parsed && typeof parsed === "object") {
+        for (const [key, entry] of Object.entries(parsed)) {
+          if (entry && entry.receipt && entry.orderId) {
+            map.set(key, entry);
+          }
+        }
+      }
+    }
+  } catch {
+  }
+  return map;
+}
+var verifiedOrdersMap = loadVerifiedOrdersLedger();
+function persistVerifiedOrdersLedger() {
+  try {
+    const obj = {};
+    for (const [key, val] of verifiedOrdersMap.entries()) {
+      obj[key] = val;
+    }
+    fs.writeFileSync(VERIFIED_ORDERS_FILE, JSON.stringify(obj, null, 2), { mode: 384 });
+  } catch {
+  }
+}
+var pendingProductOrders = /* @__PURE__ */ new Map();
+function resolveOutgoingSmtpConfig() {
+  const localEnv = readLocalEnvOverrides();
+  const explicitHost = (process.env.SMTP_HOST || localEnv.SMTP_HOST || "").trim();
+  const explicitUser = (process.env.SMTP_USER || localEnv.SMTP_USER || "").trim();
+  const explicitPass = (process.env.SMTP_PASS || localEnv.SMTP_PASS || "").trim();
+  const explicitPort = Number(process.env.SMTP_PORT || localEnv.SMTP_PORT || 465) || 465;
+  const explicitSecureRaw = (process.env.SMTP_SECURE || localEnv.SMTP_SECURE || "").trim().toLowerCase();
+  const explicitFromName = (process.env.SMTP_FROM_NAME || localEnv.SMTP_FROM_NAME || "3D Requests Studio").trim();
+  const gmailUser = (process.env.GMAIL_SMTP_USER || localEnv.GMAIL_SMTP_USER || "").trim();
+  const gmailPass = (process.env.GMAIL_SMTP_APP_PASSWORD || localEnv.GMAIL_SMTP_APP_PASSWORD || "").replace(/\s+/g, "");
+  const useExplicitSmtp = Boolean(
+    explicitUser && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(explicitUser) && explicitPass.length >= 6
   );
-  return { user, appPassword, recipientEmail, configured };
+  const host = useExplicitSmtp ? explicitHost || "mail.spacemail.com" : "smtp.gmail.com";
+  const port = useExplicitSmtp ? explicitPort : 465;
+  const secure = useExplicitSmtp ? explicitSecureRaw ? explicitSecureRaw === "true" : port === 465 : true;
+  const user = useExplicitSmtp ? explicitUser : gmailUser;
+  const pass = useExplicitSmtp ? explicitPass : gmailPass;
+  const envRecipient = (process.env.REQUEST_RECIPIENT_EMAIL || localEnv.REQUEST_RECIPIENT_EMAIL || "").trim();
+  const recipientEmail = envRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envRecipient) ? envRecipient : useExplicitSmtp ? user : relayState.recipientEmail || DEFAULT_REQUEST_RECIPIENT_EMAIL;
+  const configured = Boolean(user && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user) && pass.length >= 6);
+  const provider = !configured ? "unconfigured" : host.toLowerCase().includes("spacemail") ? "spacemail" : host.toLowerCase() === "smtp.gmail.com" ? "gmail-smtp" : "custom-smtp";
+  return {
+    host,
+    port,
+    secure,
+    user,
+    pass,
+    fromName: explicitFromName || "3D Requests Studio",
+    recipientEmail,
+    configured,
+    provider
+  };
+}
+async function sendRawMailViaConfiguredSmtp(options) {
+  const smtp = resolveOutgoingSmtpConfig();
+  if (!smtp.configured) {
+    throw new Error(
+      "Outgoing SMTP credentials (Spacemail SMTP_USER / SMTP_PASS or Gmail SMTP) are not configured on the server."
+    );
+  }
+  const attemptSend = async (port, secure, requireTLS) => {
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port,
+      secure,
+      ...requireTLS ? { requireTLS: true } : {},
+      auth: {
+        user: smtp.user,
+        pass: smtp.pass
+      }
+    });
+    return transporter.sendMail({
+      from: `"${smtp.fromName}" <${smtp.user}>`,
+      to: options.to,
+      replyTo: options.replyTo || void 0,
+      subject: options.subject,
+      text: options.text,
+      html: options.html,
+      attachments: options.attachments
+    });
+  };
+  try {
+    const info = await attemptSend(smtp.port, smtp.secure);
+    return {
+      messageId: String(info.messageId || "smtp-sent"),
+      sender: smtp.user,
+      provider: smtp.provider,
+      host: smtp.host
+    };
+  } catch (primaryErr) {
+    if (smtp.host.toLowerCase().includes("spacemail") && smtp.port === 465) {
+      const info = await attemptSend(587, false, true);
+      return {
+        messageId: String(info.messageId || "smtp-sent"),
+        sender: smtp.user,
+        provider: smtp.provider,
+        host: smtp.host
+      };
+    }
+    throw primaryErr;
+  }
 }
 function buildSmtpInlineAttachment(record) {
   const safeUrl = sanitizeImageAttachmentDataUrl(record.fileAttachmentDataUrl);
@@ -569,24 +997,10 @@ function buildSmtpInlineAttachment(record) {
     cid: `refimg_${record.referenceCode.replace(/[^a-zA-Z0-9]/g, "")}@3drequests.studio`
   };
 }
-async function sendViaPermanentGmailSmtp(record, targetEmail) {
-  const smtp = resolveGmailSmtpConfig();
-  if (!smtp.configured) {
-    throw new Error("Permanent Gmail SMTP credentials are not configured on the server.");
-  }
-  const transporter = nodemailer.createTransport({
-    host: "smtp.gmail.com",
-    port: 465,
-    secure: true,
-    auth: {
-      user: smtp.user,
-      pass: smtp.appPassword
-    }
-  });
+async function sendStudioBriefViaSmtp(record, targetEmail) {
   const formatted = formatClientRequestEmail(record, targetEmail);
   const inlineAttachment = buildSmtpInlineAttachment(record);
-  const info = await transporter.sendMail({
-    from: `"3D Requests Studio" <${smtp.user}>`,
+  const result = await sendRawMailViaConfiguredSmtp({
     to: targetEmail,
     replyTo: formatted.replyTo || void 0,
     subject: formatted.subject,
@@ -594,7 +1008,7 @@ async function sendViaPermanentGmailSmtp(record, targetEmail) {
     html: formatted.htmlBody,
     attachments: inlineAttachment ? [inlineAttachment] : void 0
   });
-  return { messageId: String(info.messageId || "smtp-sent") };
+  return { messageId: result.messageId };
 }
 function buildSanitizedClientRequestRecord(body, targetEmail) {
   return {
@@ -629,22 +1043,26 @@ async function startServer() {
   app.use(express.json({ limit: "2mb" }));
   app.get("/api/health", (_req, res) => {
     const { clientId, clientSecret, mode } = resolvePayPalConfig();
-    const smtp = resolveGmailSmtpConfig();
+    const smtp = resolveOutgoingSmtpConfig();
     res.json({
       ok: true,
       env: process.env.NODE_ENV || "development",
       paypalMode: mode,
       paypalConfigured: Boolean(clientId && clientSecret),
+      emailRelayActive: Boolean(smtp.configured || relayState.accessToken),
+      emailRelayProvider: smtp.provider,
       gmailRelayActive: Boolean(smtp.configured || relayState.accessToken),
       gmailRelayPermanent: smtp.configured
     });
   });
   app.get("/api/gmail-relay/status", (_req, res) => {
-    const smtp = resolveGmailSmtpConfig();
+    const smtp = resolveOutgoingSmtpConfig();
     const isPermanent = smtp.configured;
     res.json({
       active: Boolean(isPermanent || relayState.accessToken),
       permanent: isPermanent,
+      provider: smtp.provider,
+      host: isPermanent ? smtp.host : null,
       mode: isPermanent ? "permanent-smtp" : relayState.accessToken ? "oauth-session" : "inactive",
       connectedEmail: isPermanent ? smtp.user : relayState.connectedEmail,
       recipientEmail: smtp.recipientEmail,
@@ -737,48 +1155,40 @@ async function startServer() {
       res.status(403).json({ ok: false, error: authCheck.error });
       return;
     }
-    const smtp = resolveGmailSmtpConfig();
+    const smtp = resolveOutgoingSmtpConfig();
     if (!smtp.configured) {
       res.status(400).json({
         ok: false,
-        error: "Permanent Gmail SMTP is not configured yet. Set GMAIL_SMTP_USER and GMAIL_SMTP_APP_PASSWORD in your environment secrets."
+        error: "Permanent SMTP is not configured yet. Set SMTP_USER / SMTP_PASS (Spacemail) or GMAIL_SMTP_USER / GMAIL_SMTP_APP_PASSWORD in your environment secrets."
       });
       return;
     }
     const bodyRecipient = typeof req.body?.recipientEmail === "string" ? req.body.recipientEmail.trim() : "";
     const targetEmail = bodyRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bodyRecipient) ? bodyRecipient : smtp.recipientEmail;
     try {
-      const transporter = nodemailer.createTransport({
-        host: "smtp.gmail.com",
-        port: 465,
-        secure: true,
-        auth: {
-          user: smtp.user,
-          pass: smtp.appPassword
-        }
-      });
-      await transporter.verify();
-      const info = await transporter.sendMail({
-        from: `"3D Requests Studio" <${smtp.user}>`,
+      const sent = await sendRawMailViaConfiguredSmtp({
         to: targetEmail,
-        subject: "[3D Requests Studio] Permanent 24/7 Gmail Relay Verified",
-        text: `Your permanent 24/7 Gmail SMTP relay is active.
+        subject: "[3D Requests Studio] Spacemail 24/7 Relay Verified",
+        text: `Your permanent 24/7 studio SMTP relay is active (${smtp.host}).
 
 Sender: ${smtp.user}
 Target Inbox: ${targetEmail}
 Verified At: ${(/* @__PURE__ */ new Date()).toUTCString()}
 
-All future client form submissions will be delivered automatically without requiring you to stay signed in.`
+All client request confirmations and verified PayPal purchase invoices will be sent automatically.`,
+        html: `<p>Your permanent 24/7 studio SMTP relay is active (<strong>${smtp.host}</strong>).</p><p><strong>Sender:</strong> ${smtp.user}<br/><strong>Target Inbox:</strong> ${targetEmail}<br/><strong>Verified At:</strong> ${(/* @__PURE__ */ new Date()).toUTCString()}</p><p>Client form confirmations and PayPal purchase invoices + download links will be dispatched automatically.</p>`
       });
       relayState.lastSentAtMs = Date.now();
-      relayState.lastMessageId = String(info.messageId || "smtp-test");
+      relayState.lastMessageId = sent.messageId;
       relayState.lastError = null;
       persistRelayState();
       res.json({
         ok: true,
-        messageId: String(info.messageId || "smtp-test"),
+        messageId: sent.messageId,
         emailedTo: targetEmail,
-        sender: smtp.user
+        sender: smtp.user,
+        provider: smtp.provider,
+        host: smtp.host
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "SMTP verification failed.";
@@ -798,13 +1208,13 @@ All future client form submissions will be delivered automatically without requi
       res.status(400).json({ ok: false, error: "Valid client request record is required." });
       return;
     }
-    const smtp = resolveGmailSmtpConfig();
+    const smtp = resolveOutgoingSmtpConfig();
     const cleanRecipient = typeof recipientEmail === "string" ? recipientEmail.trim() : "";
     const targetEmail = cleanRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanRecipient) ? cleanRecipient : smtp.recipientEmail;
     const record = buildSanitizedClientRequestRecord(rawRecord, targetEmail);
     if (smtp.configured) {
       try {
-        const sent = await sendViaPermanentGmailSmtp(record, targetEmail);
+        const sent = await sendStudioBriefViaSmtp(record, targetEmail);
         relayState.lastSentAtMs = Date.now();
         relayState.lastMessageId = sent.messageId;
         relayState.lastError = null;
@@ -812,7 +1222,7 @@ All future client form submissions will be delivered automatically without requi
         res.json({ ok: true, messageId: sent.messageId, emailedTo: targetEmail, mode: "permanent-smtp" });
         return;
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : "Permanent Gmail SMTP dispatch failed.";
+        const errMsg = err instanceof Error ? err.message : "Permanent SMTP dispatch failed.";
         relayState.lastError = errMsg;
         persistRelayState();
         res.status(500).json({ ok: false, error: errMsg });
@@ -821,7 +1231,7 @@ All future client form submissions will be delivered automatically without requi
     }
     res.status(400).json({
       ok: false,
-      error: "Permanent Gmail SMTP is not configured on the server."
+      error: "Permanent SMTP is not configured on the server."
     });
   });
   app.post("/api/client-requests/auto-send", async (req, res) => {
@@ -839,26 +1249,46 @@ All future client form submissions will be delivered automatically without requi
       res.status(400).json({ ok: false, sent: false, error: "Invalid client request payload." });
       return;
     }
-    const smtp = resolveGmailSmtpConfig();
+    const smtp = resolveOutgoingSmtpConfig();
     const targetEmail = smtp.recipientEmail;
     const record = buildSanitizedClientRequestRecord(body, targetEmail);
     if (smtp.configured) {
       try {
-        const sent = await sendViaPermanentGmailSmtp(record, targetEmail);
+        const sent = await sendStudioBriefViaSmtp(record, targetEmail);
         relayState.lastSentAtMs = Date.now();
         relayState.lastMessageId = sent.messageId;
         relayState.lastError = null;
         persistRelayState();
+        let clientConfirmationSent = false;
+        let clientConfirmationError = "";
+        try {
+          const confirmation = formatClientConfirmationEmail(record, smtp.user);
+          if (confirmation.to) {
+            await sendRawMailViaConfiguredSmtp({
+              to: confirmation.to,
+              replyTo: confirmation.replyTo,
+              subject: confirmation.subject,
+              text: confirmation.textBody,
+              html: confirmation.htmlBody
+            });
+            clientConfirmationSent = true;
+          }
+        } catch (confirmErr) {
+          clientConfirmationError = confirmErr instanceof Error ? confirmErr.message : "Client confirmation email failed.";
+        }
         res.json({
           ok: true,
           sent: true,
           mode: "permanent-smtp",
+          provider: smtp.provider,
           messageId: sent.messageId,
-          emailedTo: targetEmail
+          emailedTo: targetEmail,
+          clientConfirmationSent,
+          ...clientConfirmationError ? { clientConfirmationError } : {}
         });
         return;
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : "Permanent Gmail SMTP send failed.";
+        const errMsg = err instanceof Error ? err.message : "Permanent SMTP send failed.";
         relayState.lastError = errMsg;
         persistRelayState();
         if (!relayState.accessToken) {
@@ -1187,40 +1617,156 @@ All future client form submissions will be delivered automatically without requi
         res.status(400).json({ ok: false, error: "Empty 3D model payload." });
         return;
       }
-      const baseSlug = rawName.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "model";
-      const storedFileName = `${baseSlug}-${Date.now()}.${safeExtMatch[1]}`;
-      const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
-      const targetPath = path.resolve(baseDir, storedFileName);
-      if (!targetPath.startsWith(baseDir + path.sep)) {
-        res.status(400).json({ ok: false, error: "Invalid upload destination." });
+      const MAX_CLOUDINARY_RAW_BYTES = 10 * 1024 * 1024;
+      if (bodyBuf.length > MAX_CLOUDINARY_RAW_BYTES) {
+        res.status(413).json({
+          ok: false,
+          error: 'File exceeds 10 MB for Quick Cloud CDN. Please use the "Google Drive (All Visitors & Deploys)" upload button so large 3D files stay permanently available across both Live and Shared links.'
+        });
         return;
       }
+      const baseSlug = rawName.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "model";
+      const storedFileName = `${baseSlug}-${Date.now()}.${safeExtMatch[1]}`;
       try {
-        if (!fs.existsSync(baseDir)) {
-          fs.mkdirSync(baseDir, { recursive: true });
+        const formData = new FormData();
+        formData.append(
+          "file",
+          new Blob([new Uint8Array(bodyBuf)], { type: "application/octet-stream" }),
+          storedFileName
+        );
+        formData.append("upload_preset", "3drequests_portfolio");
+        formData.append("folder", "3drequests/models");
+        let cloudRes = await fetch("https://api.cloudinary.com/v1_1/scp4btzq/raw/upload", {
+          method: "POST",
+          body: formData
+        });
+        if (!cloudRes.ok && cloudRes.status === 400) {
+          const retryForm = new FormData();
+          retryForm.append(
+            "file",
+            new Blob([new Uint8Array(bodyBuf)], { type: "application/octet-stream" }),
+            storedFileName
+          );
+          retryForm.append("upload_preset", "3drequests_portfolio");
+          cloudRes = await fetch("https://api.cloudinary.com/v1_1/scp4btzq/raw/upload", {
+            method: "POST",
+            body: retryForm
+          });
         }
-        fs.writeFileSync(targetPath, bodyBuf);
+        const cloudJson = await cloudRes.json().catch(() => null);
+        if (!cloudRes.ok || !cloudJson?.secure_url) {
+          const reason = cloudJson?.error?.message || `Cloud storage HTTP ${cloudRes.status}`;
+          res.status(cloudRes.status === 413 ? 413 : 502).json({
+            ok: false,
+            error: `Permanent cloud upload failed (${reason}). Please use "Google Drive (All Visitors & Deploys)" instead.`
+          });
+          return;
+        }
+        const permanentModelUrl = cloudJson.secure_url;
+        const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
+        const targetPath = path.resolve(baseDir, storedFileName);
+        if (targetPath.startsWith(baseDir + path.sep)) {
+          try {
+            if (!fs.existsSync(baseDir)) {
+              fs.mkdirSync(baseDir, { recursive: true });
+            }
+            fs.writeFileSync(targetPath, bodyBuf);
+          } catch {
+          }
+        }
+        const safeFileName = rawName.slice(0, 140).replace(/[^a-zA-Z0-9._ -]/g, "_");
         res.json({
           ok: true,
+          storageMode: "cloudinary-raw",
           fileName: rawName.slice(0, 180),
           storedFileName,
           fileSizeBytes: bodyBuf.length,
           modelFormat: safeExtMatch[1],
-          modelUrl: `/api/products/local-model/${encodeURIComponent(storedFileName)}`,
-          downloadUrl: `/api/products/local-model/${encodeURIComponent(storedFileName)}?download=1`
+          modelUrl: permanentModelUrl,
+          downloadUrl: `/api/products/cloud-raw?src=${encodeURIComponent(
+            permanentModelUrl
+          )}&filename=${encodeURIComponent(safeFileName)}&download=1`
         });
       } catch (err) {
         res.status(500).json({
           ok: false,
-          error: err instanceof Error ? err.message : "Failed to store 3D model on server."
+          error: err instanceof Error ? err.message : "Failed to store 3D model in permanent cloud storage."
         });
       }
     }
   );
+  app.get("/api/products/cloud-raw", async (req, res) => {
+    const rawSrc = typeof req.query.src === "string" ? req.query.src.trim() : "";
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawSrc);
+    } catch {
+      res.status(400).json({ ok: false, error: "Invalid cloud asset URL." });
+      return;
+    }
+    if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "res.cloudinary.com" || !parsedUrl.pathname.startsWith("/scp4btzq/")) {
+      res.status(403).json({ ok: false, error: "Unsupported cloud asset host." });
+      return;
+    }
+    const wantDownload = req.query.download === "1";
+    if (wantDownload && !isAuthorizedFileDownloadRequest(req)) {
+      res.status(403).json({
+        ok: false,
+        error: "Verified PayPal payment token required to download this 3D file."
+      });
+      return;
+    }
+    const customName = typeof req.query.filename === "string" && /^[a-zA-Z0-9._ -]{1,140}$/.test(req.query.filename) ? req.query.filename : "studio-3d-asset.glb";
+    try {
+      const upstream = await fetch(parsedUrl.toString());
+      if (!upstream.ok) {
+        res.status(upstream.status === 404 ? 404 : 502).json({
+          ok: false,
+          error: `Could not fetch cloud 3D asset (HTTP ${upstream.status}).`
+        });
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.setHeader("Content-Length", String(buf.length));
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      if (wantDownload) {
+        res.setHeader("Content-Disposition", `attachment; filename="${customName}"`);
+      }
+      res.send(buf);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : "Cloud 3D proxy failed."
+      });
+    }
+  });
+  function isAuthorizedFileDownloadRequest(req) {
+    const dt = typeof req.query.dt === "string" ? req.query.dt.trim() : "";
+    const orderId = typeof req.query.order === "string" ? req.query.order.trim() : "";
+    const slug = typeof req.query.slug === "string" ? req.query.slug.trim() : "";
+    if (!dt || !orderId) return false;
+    if (slug && verifyDownloadToken(dt, orderId, slug, DOWNLOAD_HMAC_SECRET)) {
+      return true;
+    }
+    const ledgerEntry = verifiedOrdersMap.get(orderId);
+    if (ledgerEntry) {
+      return verifyDownloadToken(dt, orderId, ledgerEntry.receipt.productSlug, DOWNLOAD_HMAC_SECRET);
+    }
+    return false;
+  }
   app.get("/api/products/local-model/:fileName", (req, res) => {
     const rawParam = String(req.params.fileName || "");
     if (!/^[a-zA-Z0-9._-]+$/.test(rawParam)) {
       res.status(400).json({ ok: false, error: "Invalid model file name." });
+      return;
+    }
+    const wantDownload = req.query.download === "1";
+    if (wantDownload && !isAuthorizedFileDownloadRequest(req)) {
+      res.status(403).json({
+        ok: false,
+        error: "Verified payment token required to download this 3D file."
+      });
       return;
     }
     const baseDir = path.resolve(STUDIO_3D_UPLOADS_DIR);
@@ -1233,7 +1779,7 @@ All future client form submissions will be delivered automatically without requi
       res.status(404).json({ ok: false, error: "3D model file not found." });
       return;
     }
-    if (req.query.download === "1") {
+    if (wantDownload) {
       res.setHeader("Content-Disposition", `attachment; filename="${rawParam}"`);
     }
     res.setHeader("Cache-Control", "public, max-age=3600");
@@ -1309,8 +1855,17 @@ All future client form submissions will be delivered automatically without requi
     });
   });
   const ALLOWED_TEST_BYPASS_EMAIL = "yosiffathy2012@gmail.com";
-  app.post("/api/paypal/test-bypass-order", (req, res) => {
-    const { productId, productSlug, productName, subtotalUsd, taxAmountUsd, buyerName, buyerEmail } = req.body || {};
+  app.post("/api/paypal/test-bypass-order", async (req, res) => {
+    const {
+      productId,
+      productSlug,
+      productName,
+      subtotalUsd,
+      taxAmountUsd,
+      buyerName,
+      buyerEmail,
+      originUrl
+    } = req.body || {};
     const normalizedEmail = String(buyerEmail || "").trim().toLowerCase();
     if (normalizedEmail !== ALLOWED_TEST_BYPASS_EMAIL) {
       res.status(403).json({
@@ -1319,16 +1874,21 @@ All future client form submissions will be delivered automatically without requi
       });
       return;
     }
+    const cleanSlug = normalizeSlugForToken(productSlug || productId || "asset") || "asset";
     const safeSubtotal = Math.round(Math.max(0, Math.min(1e5, Number(subtotalUsd) || 0)) * 100) / 100;
     const safeTax = Math.round(Math.max(0, Math.min(5e4, Number(taxAmountUsd) || 0)) * 100) / 100;
     const safeTotal = Math.round((safeSubtotal + safeTax) * 100) / 100;
     const orderId = `TEST-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    res.json({
-      ok: true,
+    const captureId = `TEST-CAP-${Date.now()}`;
+    const paidAtMs = Date.now();
+    const downloadToken = signDownloadToken(orderId, cleanSlug, DOWNLOAD_HMAC_SECRET);
+    const requestFallbackOrigin = `${req.protocol}://${req.get("host") || "3drequests.com"}`;
+    const safeOrigin = sanitizeSafeReturnOrigin(originUrl, requestFallbackOrigin);
+    const receipt = {
       orderId,
-      captureId: `TEST-CAP-${Date.now()}`,
-      productId: String(productId || productSlug || "asset").slice(0, 80),
-      productSlug: String(productSlug || "asset").slice(0, 80),
+      captureId,
+      productId: String(productId || cleanSlug).slice(0, 80),
+      productSlug: cleanSlug,
       productName: String(productName || "3D Product").slice(0, 140),
       subtotalUsd: safeSubtotal,
       taxAmountUsd: safeTax,
@@ -1337,7 +1897,86 @@ All future client form submissions will be delivered automatically without requi
       buyerName: String(buyerName || "Yosif (Test Mode)").trim().slice(0, 120) || "Yosif (Test Mode)",
       buyerEmail: ALLOWED_TEST_BYPASS_EMAIL,
       paymentMethod: "Studio Test Bypass (QA)",
-      paidAtMs: Date.now()
+      paidAtMs,
+      downloadToken,
+      verifiedViaPayPal: false
+    };
+    verifiedOrdersMap.set(orderId, {
+      orderId,
+      kind: "qa-test",
+      verifiedViaPayPal: false,
+      invoiceEmailSent: false,
+      receipt,
+      createdAtMs: paidAtMs
+    });
+    persistVerifiedOrdersLedger();
+    const invoiceEmailSent = await dispatchVerifiedOrderInvoiceEmails(receipt, safeOrigin);
+    res.json({
+      ok: true,
+      ...receipt,
+      invoiceEmailSent
+    });
+  });
+  app.post("/api/paypal/claim-free-order", async (req, res) => {
+    const { productId, productSlug, productName, buyerName, buyerEmail, originUrl } = req.body || {};
+    const cleanSlug = normalizeSlugForToken(productSlug || productId || "") || "";
+    const cleanEmail = String(buyerEmail || "").trim();
+    if (!cleanSlug || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ ok: false, error: "Valid product slug and email address are required." });
+      return;
+    }
+    const orderId = `FREE-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const paidAtMs = Date.now();
+    const downloadToken = signDownloadToken(orderId, cleanSlug, DOWNLOAD_HMAC_SECRET);
+    const receipt = {
+      orderId,
+      captureId: `FREE-RELEASE-${paidAtMs}`,
+      productId: String(productId || cleanSlug).slice(0, 80),
+      productSlug: cleanSlug,
+      productName: String(productName || "Free 3D Product").slice(0, 140),
+      subtotalUsd: 0,
+      taxAmountUsd: 0,
+      totalUsd: 0,
+      currency: "USD",
+      buyerName: String(buyerName || "Studio Client").trim().slice(0, 120) || "Studio Client",
+      buyerEmail: cleanEmail.slice(0, 160),
+      paymentMethod: "Complimentary Studio Delivery",
+      paidAtMs,
+      downloadToken,
+      verifiedViaPayPal: false
+    };
+    let invoiceEmailSent = false;
+    const smtp = resolveOutgoingSmtpConfig();
+    if (smtp.configured) {
+      try {
+        const requestFallbackOrigin = `${req.protocol}://${req.get("host") || "3drequests.com"}`;
+        const safeOrigin = sanitizeSafeReturnOrigin(originUrl, requestFallbackOrigin);
+        const vaultUrl = `${safeOrigin}/#download/${encodeURIComponent(cleanSlug)}?order=${encodeURIComponent(orderId)}&dt=${encodeURIComponent(downloadToken)}`;
+        const mailPayload = formatBuyerInvoiceEmail(receipt, vaultUrl, smtp.user);
+        await sendRawMailViaConfiguredSmtp({
+          to: mailPayload.to,
+          replyTo: mailPayload.replyTo,
+          subject: mailPayload.subject,
+          text: mailPayload.textBody,
+          html: mailPayload.htmlBody
+        });
+        invoiceEmailSent = true;
+      } catch {
+      }
+    }
+    verifiedOrdersMap.set(orderId, {
+      orderId,
+      kind: "free",
+      verifiedViaPayPal: false,
+      invoiceEmailSent,
+      receipt: { ...receipt, invoiceEmailSent },
+      createdAtMs: paidAtMs
+    });
+    persistVerifiedOrdersLedger();
+    res.json({
+      ok: true,
+      ...receipt,
+      invoiceEmailSent
     });
   });
   const STUDIO_DRIVE_CACHE_DIR = path.join(__dirname, ".studio-drive-cache");
@@ -1354,6 +1993,13 @@ All future client form submissions will be delivered automatically without requi
       return;
     }
     const wantDownload = req.query.download === "1";
+    if (wantDownload && !isAuthorizedFileDownloadRequest(req)) {
+      res.status(403).json({
+        ok: false,
+        error: "Verified PayPal payment token required to download this 3D file."
+      });
+      return;
+    }
     const customName = typeof req.query.filename === "string" && /^[a-zA-Z0-9._ -]{1,120}$/.test(req.query.filename) ? req.query.filename : `${fileId}.glb`;
     const cacheBaseDir = path.resolve(STUDIO_DRIVE_CACHE_DIR);
     const cacheTargetPath = path.resolve(cacheBaseDir, `${fileId}.bin`);
@@ -1524,7 +2170,7 @@ All future client form submissions will be delivered automatically without requi
       });
       return;
     }
-    const cleanSlug = String(productSlug || productId || "asset").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "asset";
+    const cleanSlug = normalizeSlugForToken(productSlug || productId || "asset") || "asset";
     const requestFallbackOrigin = `${req.protocol}://${req.get("host") || "3drequests.com"}`;
     const safeOrigin = sanitizeSafeReturnOrigin(originUrl, requestFallbackOrigin);
     const returnUrl = `${safeOrigin}/?pp_capture=1&slug=${encodeURIComponent(cleanSlug)}#download/${encodeURIComponent(cleanSlug)}?pp_capture=1`;
@@ -1591,6 +2237,18 @@ All future client form submissions will be delivered automatically without requi
         return;
       }
       const approvalUrl = extractPayPalApprovalUrl(orderData.links);
+      pendingProductOrders.set(orderData.id, {
+        productId: String(productId || cleanSlug).slice(0, 80),
+        productSlug: cleanSlug,
+        productName: cleanName,
+        subtotalUsd: safeSubtotal,
+        taxAmountUsd: safeTax,
+        totalUsd: safeTotal,
+        buyerName: typeof buyerName === "string" ? buyerName.trim().slice(0, 120) : "",
+        buyerEmail: typeof buyerEmail === "string" ? buyerEmail.trim().slice(0, 160) : "",
+        originUrl: safeOrigin,
+        createdAtMs: Date.now()
+      });
       res.json({
         ok: true,
         orderId: orderData.id,
@@ -1610,10 +2268,115 @@ All future client form submissions will be delivered automatically without requi
       });
     }
   });
+  async function fetchLivePayPalOrder(orderId) {
+    const paypalAuth = await getPayPalAuth();
+    if (!paypalAuth) return null;
+    const res = await fetch(
+      `${paypalAuth.apiBase}/v2/checkout/orders/${encodeURIComponent(orderId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${paypalAuth.accessToken}`,
+          "Content-Type": "application/json"
+        }
+      }
+    );
+    const data = await res.json().catch(() => null);
+    return { res, data, apiBase: paypalAuth.apiBase };
+  }
+  async function dispatchVerifiedOrderInvoiceEmails(receipt, vaultOrigin) {
+    const existing = verifiedOrdersMap.get(receipt.orderId);
+    if (existing?.invoiceEmailSent) return true;
+    const smtp = resolveOutgoingSmtpConfig();
+    if (!smtp.configured) return false;
+    const downloadToken = receipt.downloadToken || signDownloadToken(receipt.orderId, receipt.productSlug, DOWNLOAD_HMAC_SECRET);
+    const vaultUrl = `${vaultOrigin}/#download/${encodeURIComponent(
+      receipt.productSlug
+    )}?order=${encodeURIComponent(receipt.orderId)}&dt=${encodeURIComponent(downloadToken)}`;
+    let buyerSent = false;
+    if (receipt.buyerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receipt.buyerEmail)) {
+      try {
+        const buyerMail = formatBuyerInvoiceEmail(receipt, vaultUrl, smtp.user);
+        await sendRawMailViaConfiguredSmtp({
+          to: buyerMail.to,
+          replyTo: buyerMail.replyTo,
+          subject: buyerMail.subject,
+          text: buyerMail.textBody,
+          html: buyerMail.htmlBody
+        });
+        buyerSent = true;
+      } catch (err) {
+        console.warn("[InvoiceEmail] Failed sending buyer invoice:", err);
+      }
+    }
+    if (smtp.recipientEmail && smtp.recipientEmail.toLowerCase() !== receipt.buyerEmail.toLowerCase()) {
+      try {
+        const isQaTestOrder = receipt.orderId.startsWith("TEST-");
+        const studioCopy = formatBuyerInvoiceEmail(receipt, vaultUrl, smtp.user);
+        await sendRawMailViaConfiguredSmtp({
+          to: smtp.recipientEmail,
+          replyTo: receipt.buyerEmail || smtp.user,
+          subject: isQaTestOrder ? `[QA TEST $${receipt.totalUsd.toFixed(2)}] ${receipt.productName} (${receipt.orderId})` : `[PAID $${receipt.totalUsd.toFixed(2)}] ${receipt.productName} (${receipt.orderId})`,
+          text: `${isQaTestOrder ? "QA TEST SIMULATED ORDER" : "VERIFIED PAYPAL PAYMENT RECEIVED"}
+Buyer: ${receipt.buyerName} <${receipt.buyerEmail}>
+
+${studioCopy.textBody}`,
+          html: studioCopy.htmlBody
+        });
+      } catch {
+      }
+    }
+    if (existing && buyerSent) {
+      existing.invoiceEmailSent = true;
+      existing.receipt.invoiceEmailSent = true;
+      persistVerifiedOrdersLedger();
+    }
+    return buyerSent;
+  }
   app.post("/api/paypal/capture-product-order", async (req, res) => {
-    const { orderId, payerEmail, paymentMethod, subtotalUsd, taxAmountUsd, totalUsd } = req.body || {};
+    const {
+      orderId,
+      productId,
+      productSlug,
+      productName,
+      payerName,
+      payerEmail,
+      paymentMethod,
+      subtotalUsd,
+      taxAmountUsd,
+      totalUsd,
+      originUrl
+    } = req.body || {};
     if (!orderId || typeof orderId !== "string" || !PAYPAL_ORDER_ID_RE.test(orderId)) {
       res.status(400).json({ ok: false, error: "Missing or invalid PayPal orderId." });
+      return;
+    }
+    const requestFallbackOrigin = `${req.protocol}://${req.get("host") || "3drequests.com"}`;
+    const pendingMeta = pendingProductOrders.get(orderId);
+    const safeOrigin = sanitizeSafeReturnOrigin(
+      originUrl || pendingMeta?.originUrl,
+      requestFallbackOrigin
+    );
+    const cachedVerified = verifiedOrdersMap.get(orderId);
+    if (cachedVerified && cachedVerified.kind === "paypal-live") {
+      const invoiceEmailSent = cachedVerified.invoiceEmailSent ? true : await dispatchVerifiedOrderInvoiceEmails(cachedVerified.receipt, safeOrigin);
+      res.json({
+        ok: true,
+        verified: true,
+        verifiedViaPayPal: true,
+        orderId,
+        captureId: cachedVerified.receipt.captureId,
+        status: "COMPLETED",
+        payerEmail: cachedVerified.receipt.buyerEmail,
+        payerName: cachedVerified.receipt.buyerName,
+        paymentMethod: cachedVerified.receipt.paymentMethod,
+        subtotalUsd: cachedVerified.receipt.subtotalUsd,
+        taxAmountUsd: cachedVerified.receipt.taxAmountUsd,
+        totalUsd: cachedVerified.receipt.totalUsd,
+        currency: "USD",
+        downloadToken: cachedVerified.receipt.downloadToken,
+        invoiceEmailSent,
+        paidAtMs: cachedVerified.receipt.paidAtMs
+      });
       return;
     }
     const paypalAuth = await getPayPalAuth();
@@ -1637,29 +2400,94 @@ All future client form submissions will be delivered automatically without requi
           body: "{}"
         }
       );
-      const capData = await capRes.json().catch(() => null);
+      let orderPayload = await capRes.json().catch(() => null);
       if (!capRes.ok) {
-        res.status(capRes.status || 422).json({
+        const issue = String(orderPayload?.details?.[0]?.issue || "").toUpperCase();
+        if (issue === "ORDER_ALREADY_CAPTURED") {
+          const authoritative = await fetchLivePayPalOrder(orderId);
+          if (authoritative?.res.ok && authoritative.data) {
+            orderPayload = authoritative.data;
+          } else {
+            res.status(422).json({
+              ok: false,
+              error: "PayPal reported the order was already captured, but verification lookup failed."
+            });
+            return;
+          }
+        } else {
+          res.status(capRes.status || 422).json({
+            ok: false,
+            error: orderPayload?.details?.[0]?.description || orderPayload?.message || `PayPal capture failed (HTTP ${capRes.status}).`
+          });
+          return;
+        }
+      }
+      const expectedMin = pendingMeta?.totalUsd && pendingMeta.totalUsd > 0 ? pendingMeta.totalUsd : Number(totalUsd) > 0 ? Number(totalUsd) : void 0;
+      const verified = validateCompletedPayPalCapture(orderPayload, expectedMin);
+      if (!verified.ok) {
+        res.status(402).json({
           ok: false,
-          error: capData?.details?.[0]?.description || capData?.message || `PayPal capture failed (HTTP ${capRes.status}).`
+          verified: false,
+          paypalStatus: verified.paypalStatus,
+          error: verified.error
         });
         return;
       }
-      const captureObj = capData?.purchase_units?.[0]?.payments?.captures?.[0];
-      const realCaptureId = captureObj?.id || capData?.id || `CAP-${Date.now()}`;
-      const capturedValue = Number(captureObj?.amount?.value);
+      const resolvedSlug = normalizeSlugForToken(productSlug || pendingMeta?.productSlug || productId || "asset") || "asset";
+      const resolvedProductId = String(productId || pendingMeta?.productId || resolvedSlug).slice(0, 80);
+      const resolvedProductName = String(
+        productName || pendingMeta?.productName || "3D Studio Asset"
+      ).slice(0, 140);
+      const resolvedBuyerEmail = (typeof payerEmail === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim()) ? payerEmail.trim() : "") || pendingMeta?.buyerEmail || verified.payerEmail || "client@3drequests.com";
+      const resolvedBuyerName = typeof payerName === "string" && payerName.trim() || pendingMeta?.buyerName || verified.payerName || "Verified Buyer";
+      const paidAtMs = Date.now();
+      const downloadToken = signDownloadToken(orderId, resolvedSlug, DOWNLOAD_HMAC_SECRET);
+      const verifiedReceipt = {
+        orderId,
+        captureId: verified.captureId,
+        productId: resolvedProductId,
+        productSlug: resolvedSlug,
+        productName: resolvedProductName,
+        subtotalUsd: Number(pendingMeta?.subtotalUsd ?? subtotalUsd) || verified.capturedAmount,
+        taxAmountUsd: Number(pendingMeta?.taxAmountUsd ?? taxAmountUsd) || 0,
+        totalUsd: verified.capturedAmount,
+        currency: "USD",
+        buyerName: resolvedBuyerName.slice(0, 120),
+        buyerEmail: resolvedBuyerEmail.slice(0, 160),
+        paymentMethod: paymentMethod || "PayPal Official Checkout",
+        paidAtMs,
+        downloadToken,
+        verifiedViaPayPal: true,
+        invoiceEmailSent: false
+      };
+      verifiedOrdersMap.set(orderId, {
+        orderId,
+        kind: "paypal-live",
+        verifiedViaPayPal: true,
+        invoiceEmailSent: false,
+        receipt: verifiedReceipt,
+        createdAtMs: paidAtMs
+      });
+      persistVerifiedOrdersLedger();
+      const invoiceEmailSent = await dispatchVerifiedOrderInvoiceEmails(verifiedReceipt, safeOrigin);
+      verifiedReceipt.invoiceEmailSent = invoiceEmailSent;
       res.json({
         ok: true,
+        verified: true,
+        verifiedViaPayPal: true,
         orderId,
-        captureId: realCaptureId,
-        status: capData?.status || "COMPLETED",
-        payerEmail: capData?.payer?.email_address || (typeof payerEmail === "string" ? payerEmail.slice(0, 160) : ""),
-        paymentMethod: paymentMethod || "PayPal Official Checkout",
-        subtotalUsd: Number(subtotalUsd) || 0,
-        taxAmountUsd: Number(taxAmountUsd) || 0,
-        totalUsd: Number.isFinite(capturedValue) ? capturedValue : Number(totalUsd) || 0,
+        captureId: verifiedReceipt.captureId,
+        status: "COMPLETED",
+        payerEmail: verifiedReceipt.buyerEmail,
+        payerName: verifiedReceipt.buyerName,
+        paymentMethod: verifiedReceipt.paymentMethod,
+        subtotalUsd: verifiedReceipt.subtotalUsd,
+        taxAmountUsd: verifiedReceipt.taxAmountUsd,
+        totalUsd: verifiedReceipt.totalUsd,
         currency: "USD",
-        paidAtMs: Date.now()
+        downloadToken,
+        invoiceEmailSent,
+        paidAtMs
       });
     } catch (err) {
       res.status(500).json({
@@ -1667,6 +2495,215 @@ All future client form submissions will be delivered automatically without requi
         error: err instanceof Error ? err.message : "Network error capturing PayPal order."
       });
     }
+  });
+  app.post("/api/paypal/verify-product-order", async (req, res) => {
+    const { productSlug, orderId, downloadToken } = req.body || {};
+    const cleanSlug = normalizeSlugForToken(productSlug || "");
+    const cleanOrderId = String(orderId || "").trim();
+    if (!cleanSlug || !cleanOrderId) {
+      res.status(403).json({
+        ok: false,
+        verified: false,
+        error: "Verified PayPal payment is required before unlocking this download."
+      });
+      return;
+    }
+    if (cleanOrderId.startsWith("PREVIEW-")) {
+      const adminAuthCheck = await verifyStudioAdminBearer(req.headers.authorization);
+      if (!adminAuthCheck.ok) {
+        res.status(403).json({
+          ok: false,
+          verified: false,
+          error: "Preview download links are restricted to the signed-in Studio Admin."
+        });
+        return;
+      }
+      const adminToken = signDownloadToken(cleanOrderId, cleanSlug, DOWNLOAD_HMAC_SECRET);
+      res.json({
+        ok: true,
+        verified: true,
+        kind: "admin-preview",
+        downloadToken: adminToken,
+        receipt: {
+          orderId: cleanOrderId,
+          captureId: "ADMIN-PREVIEW",
+          productId: cleanSlug,
+          productSlug: cleanSlug,
+          productName: cleanSlug,
+          subtotalUsd: 0,
+          taxAmountUsd: 0,
+          totalUsd: 0,
+          currency: "USD",
+          buyerName: "Studio Admin (Preview)",
+          buyerEmail: adminAuthCheck.email || BOOTSTRAP_ADMIN_EMAIL,
+          paymentMethod: "Studio Admin Preview",
+          paidAtMs: Date.now(),
+          downloadToken: adminToken,
+          verifiedViaPayPal: false
+        }
+      });
+      return;
+    }
+    const ledgerEntry = verifiedOrdersMap.get(cleanOrderId);
+    if (ledgerEntry && ledgerEntry.receipt.productSlug === cleanSlug) {
+      const freshToken = signDownloadToken(cleanOrderId, cleanSlug, DOWNLOAD_HMAC_SECRET);
+      res.json({
+        ok: true,
+        verified: true,
+        kind: ledgerEntry.kind,
+        downloadToken: freshToken,
+        receipt: {
+          ...ledgerEntry.receipt,
+          downloadToken: freshToken
+        }
+      });
+      return;
+    }
+    if (downloadToken && !cleanOrderId.startsWith("ORD-") && verifyDownloadToken(downloadToken, cleanOrderId, cleanSlug, DOWNLOAD_HMAC_SECRET)) {
+      res.json({
+        ok: true,
+        verified: true,
+        kind: cleanOrderId.startsWith("TEST-") ? "qa-test" : cleanOrderId.startsWith("FREE-") ? "free" : "paypal-live",
+        downloadToken
+      });
+      return;
+    }
+    if (!cleanOrderId.startsWith("TEST-") && !cleanOrderId.startsWith("FREE-") && !cleanOrderId.startsWith("ORD-") && PAYPAL_ORDER_ID_RE.test(cleanOrderId)) {
+      try {
+        const liveLookup = await fetchLivePayPalOrder(cleanOrderId);
+        if (liveLookup?.res.ok && liveLookup.data) {
+          const verified = validateCompletedPayPalCapture(liveLookup.data);
+          if (verified.ok) {
+            const freshToken = signDownloadToken(cleanOrderId, cleanSlug, DOWNLOAD_HMAC_SECRET);
+            const receipt = {
+              orderId: cleanOrderId,
+              captureId: verified.captureId,
+              productId: cleanSlug,
+              productSlug: cleanSlug,
+              productName: cleanSlug,
+              subtotalUsd: verified.capturedAmount,
+              taxAmountUsd: 0,
+              totalUsd: verified.capturedAmount,
+              currency: "USD",
+              buyerName: verified.payerName || "Verified Buyer",
+              buyerEmail: verified.payerEmail || "client@3drequests.com",
+              paymentMethod: "PayPal Official Checkout",
+              paidAtMs: Date.now(),
+              downloadToken: freshToken,
+              verifiedViaPayPal: true
+            };
+            verifiedOrdersMap.set(cleanOrderId, {
+              orderId: cleanOrderId,
+              kind: "paypal-live",
+              verifiedViaPayPal: true,
+              invoiceEmailSent: true,
+              receipt,
+              createdAtMs: receipt.paidAtMs
+            });
+            persistVerifiedOrdersLedger();
+            res.json({
+              ok: true,
+              verified: true,
+              kind: "paypal-live",
+              downloadToken: freshToken,
+              receipt
+            });
+            return;
+          }
+        }
+      } catch {
+      }
+    }
+    res.status(403).json({
+      ok: false,
+      verified: false,
+      error: "Payment could not be verified with PayPal for this order. Please complete PayPal checkout first."
+    });
+  });
+  app.post("/api/paypal/verify-orders-status", async (req, res) => {
+    const authCheck = await verifyStudioAdminBearer(req.headers.authorization);
+    if (!authCheck.ok) {
+      res.status(403).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const { orderIds } = req.body || {};
+    const cleanIds = Array.isArray(orderIds) ? Array.from(
+      new Set(
+        orderIds.map((id) => String(id || "").trim()).filter((id) => /^[A-Za-z0-9_-]{4,96}$/.test(id))
+      )
+    ).slice(0, 50) : [];
+    const statuses = {};
+    for (const id of cleanIds) {
+      if (id.startsWith("TEST-")) {
+        statuses[id] = {
+          verified: false,
+          kind: "qa-test",
+          paypalStatus: "QA_TEST_BYPASS"
+        };
+        continue;
+      }
+      if (id.startsWith("FREE-")) {
+        statuses[id] = {
+          verified: true,
+          kind: "free",
+          paypalStatus: "FREE_RELEASE"
+        };
+        continue;
+      }
+      const existing = verifiedOrdersMap.get(id);
+      if (existing && existing.kind === "paypal-live" && existing.verifiedViaPayPal) {
+        statuses[id] = {
+          verified: true,
+          kind: "paypal-live",
+          paypalStatus: "COMPLETED",
+          capturedAmount: existing.receipt.totalUsd,
+          captureId: existing.receipt.captureId
+        };
+        continue;
+      }
+      if (!PAYPAL_ORDER_ID_RE.test(id) || id.startsWith("ORD-")) {
+        statuses[id] = {
+          verified: false,
+          kind: "unverified",
+          paypalStatus: "NOT_PAYPAL_ORDER"
+        };
+        continue;
+      }
+      try {
+        const liveLookup = await fetchLivePayPalOrder(id);
+        if (liveLookup?.res.ok && liveLookup.data) {
+          const check = validateCompletedPayPalCapture(liveLookup.data);
+          if (check.ok) {
+            statuses[id] = {
+              verified: true,
+              kind: "paypal-live",
+              paypalStatus: "COMPLETED",
+              capturedAmount: check.capturedAmount,
+              captureId: check.captureId
+            };
+          } else {
+            statuses[id] = {
+              verified: false,
+              kind: "unverified",
+              paypalStatus: check.paypalStatus || "UNCOMPLETED"
+            };
+          }
+        } else {
+          statuses[id] = {
+            verified: false,
+            kind: "unverified",
+            paypalStatus: "NOT_FOUND"
+          };
+        }
+      } catch {
+        statuses[id] = {
+          verified: false,
+          kind: "unverified",
+          paypalStatus: "LOOKUP_ERROR"
+        };
+      }
+    }
+    res.json({ ok: true, statuses });
   });
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");

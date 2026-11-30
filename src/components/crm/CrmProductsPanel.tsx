@@ -19,9 +19,12 @@ import {
   Layers,
   Link2,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Settings2,
+  ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   Upload,
@@ -183,6 +186,19 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
   const [productViews, setProductViews] = useState<ProductViewRecord[]>([]);
   const [productOrders, setProductOrders] = useState<ProductOrderReceipt[]>([]);
   const [productDownloads, setProductDownloads] = useState<ProductDownloadRecord[]>([]);
+  const [paypalOrderChecks, setPaypalOrderChecks] = useState<
+    Record<
+      string,
+      {
+        verified: boolean;
+        kind: 'paypal-live' | 'qa-test' | 'free' | 'unverified';
+        paypalStatus?: string;
+        capturedAmount?: number;
+        captureId?: string;
+      }
+    >
+  >({});
+  const [isVerifyingPayPalOrders, setIsVerifyingPayPalOrders] = useState<boolean>(false);
 
   // Upload & saving states
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -192,6 +208,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
   const [uploadStage, setUploadStage] = useState<string>('');
   const [driveLinkInput, setDriveLinkInput] = useState<string>('');
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [missingLocalUrls, setMissingLocalUrls] = useState<Record<string, boolean>>({});
 
   // Explicit confirmation dialog for destructive product / Google Drive actions
   const [confirmModal, setConfirmModal] = useState<{
@@ -262,6 +279,74 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     );
   }, [draft?.slug, selectedSlug, analyticsBySlug, productViews, productOrders, productDownloads]);
 
+  const activeBuyerOrderIdsKey = useMemo(() => {
+    if (!activeAnalytics?.buyers?.length) return '';
+    return activeAnalytics.buyers
+      .map((b) => b.order.orderId)
+      .sort()
+      .join(',');
+  }, [activeAnalytics]);
+
+  const verifyBuyersAgainstPayPal = async (orderIds: string[]) => {
+    if (!isAdmin || !auth.currentUser || orderIds.length === 0) return;
+    setIsVerifyingPayPalOrders(true);
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/paypal/verify-orders-status', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ orderIds }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        statuses?: Record<
+          string,
+          {
+            verified: boolean;
+            kind: 'paypal-live' | 'qa-test' | 'free' | 'unverified';
+            paypalStatus?: string;
+            capturedAmount?: number;
+            captureId?: string;
+          }
+        >;
+      } | null;
+      if (res.ok && data?.ok && data.statuses) {
+        setPaypalOrderChecks((prev) => ({ ...prev, ...data.statuses }));
+      }
+    } catch {
+      // Non-fatal: dashboard still displays stored Firestore rows
+    } finally {
+      setIsVerifyingPayPalOrders(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAdmin || editorTab !== 'analytics' || !activeBuyerOrderIdsKey) return;
+    const ids = activeBuyerOrderIdsKey.split(',').filter(Boolean);
+    void verifyBuyersAgainstPayPal(ids);
+  }, [isAdmin, editorTab, activeBuyerOrderIdsKey]);
+
+  const verifiedRevenueStats = useMemo(() => {
+    const buyers = activeAnalytics?.buyers || [];
+    let verifiedPayPalCount = 0;
+    let verifiedPayPalRevenue = 0;
+    let qaBypassCount = 0;
+    for (const row of buyers) {
+      const id = row.order.orderId;
+      const check = paypalOrderChecks[id];
+      if (check?.kind === 'qa-test' || id.startsWith('TEST-')) {
+        qaBypassCount += 1;
+      } else if (check?.kind === 'paypal-live' && check.verified) {
+        verifiedPayPalCount += 1;
+        verifiedPayPalRevenue += check.capturedAmount ?? row.order.totalUsd;
+      }
+    }
+    return { verifiedPayPalCount, verifiedPayPalRevenue, qaBypassCount };
+  }, [activeAnalytics, paypalOrderChecks]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return products;
@@ -285,6 +370,43 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
   }, [draft?.slug, draft?.name]);
 
   const draftFiles = useMemo(() => (draft ? getDraftFilesList(draft) : []), [draft]);
+
+  useEffect(() => {
+    const localUrls = Array.from(
+      new Set(
+        draftFiles
+          .map((f) => f.modelUrl)
+          .filter((u): u is string => Boolean(u && u.startsWith('/api/products/local-model/')))
+      )
+    );
+    if (localUrls.length === 0) {
+      setMissingLocalUrls({});
+      return;
+    }
+
+    let cancelled = false;
+    Promise.all(
+      localUrls.map(async (u) => {
+        try {
+          const r = await fetch(u, { method: 'HEAD' });
+          return [u, !r.ok] as const;
+        } catch {
+          return [u, true] as const;
+        }
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, boolean> = {};
+      for (const [u, isMissing] of entries) {
+        next[u] = isMissing;
+      }
+      setMissingLocalUrls(next);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [draftFiles]);
 
   const handleSelectProduct = (prod: StudioProduct3D) => {
     soundFX.playSelect();
@@ -490,11 +612,11 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
       onToast(
         'success',
         uploadedAssets.length > 1
-          ? `Uploaded ${uploadedAssets.length} 3D files for instant WebGL preview & delivery.`
-          : `Uploaded "${uploadedAssets[0].fileName}" for instant 3D WebGL preview & direct download.`
+          ? `Uploaded ${uploadedAssets.length} 3D files to permanent Cloud CDN for all Live & Shared links.`
+          : `Uploaded "${uploadedAssets[0].fileName}" to permanent Cloud CDN for all Live & Shared links.`
       );
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Direct 3D upload failed.');
+      onToast('error', err instanceof Error ? err.message : 'Cloud 3D upload failed.');
     } finally {
       setUploading3D(false);
       if (serverModelInputRef.current) serverModelInputRef.current.value = '';
@@ -922,12 +1044,15 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                     <div className="font-display text-2xl font-extrabold tabular-nums text-emerald-400">
                       {activeAnalytics.paidOrdersCount}
                     </div>
-                    <div className="text-[11px] text-[#8e8b9b] font-mono tabular-nums">
-                      $
-                      {activeAnalytics.buyers
-                        .reduce((sum, b) => sum + b.order.totalUsd, 0)
-                        .toFixed(2)}{' '}
-                      revenue
+                    <div className="text-[11px] text-[#8e8b9b] font-mono tabular-nums space-y-0.5">
+                      <div>
+                        ${verifiedRevenueStats.verifiedPayPalRevenue.toFixed(2)} PayPal verified ({verifiedRevenueStats.verifiedPayPalCount})
+                      </div>
+                      {verifiedRevenueStats.qaBypassCount > 0 && (
+                        <div className="text-[10px] text-amber-300/80">
+                          +{verifiedRevenueStats.qaBypassCount} QA test {verifiedRevenueStats.qaBypassCount === 1 ? 'bypass' : 'bypasses'}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -997,14 +1122,35 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
 
                 {/* Paid Buyers & Download Status Table */}
                 <div className="rounded-[12px] bg-[#151419] border border-[#2a2832] p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#fcfcfc]">
                       <ShoppingBag className="w-4 h-4 text-emerald-400" />
                       <span>Completed Payments &amp; File Downloads</span>
                     </div>
-                    <span className="text-[11px] font-mono text-[#8e8b9b]">
-                      {activeAnalytics.downloadedOrdersCount} / {activeAnalytics.paidOrdersCount} downloaded
-                    </span>
+                    <div className="flex items-center gap-3">
+                      {isAdmin && activeAnalytics.buyers.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isVerifyingPayPalOrders}
+                          onClick={() =>
+                            void verifyBuyersAgainstPayPal(
+                              activeAnalytics.buyers.map((b) => b.order.orderId)
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#0b0b0e] hover:bg-[#1e1c24] border border-white/12 text-[10px] font-mono text-[#22d3ee] transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${isVerifyingPayPalOrders ? 'animate-spin' : ''}`}
+                          />
+                          <span>
+                            {isVerifyingPayPalOrders ? 'Verifying PayPal...' : 'Verify with PayPal'}
+                          </span>
+                        </button>
+                      )}
+                      <span className="text-[11px] font-mono text-[#8e8b9b]">
+                        {activeAnalytics.downloadedOrdersCount} / {activeAnalytics.paidOrdersCount} downloaded
+                      </span>
+                    </div>
                   </div>
 
                   {activeAnalytics.buyers.length === 0 ? (
@@ -1018,57 +1164,99 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                           <tr className="border-b border-white/10 text-[10px] font-mono uppercase tracking-wider text-[#8e8b9b]">
                             <th className="py-2 pr-3">Buyer</th>
                             <th className="py-2 px-3">Paid</th>
-                            <th className="py-2 px-3">Method &amp; Date</th>
+                            <th className="py-2 px-3">PayPal Verification &amp; Date</th>
                             <th className="py-2 pl-3 text-right">Download Status</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-white/8">
-                          {activeAnalytics.buyers.map((row) => (
-                            <tr key={row.order.orderId} className="align-top">
-                              <td className="py-2.5 pr-3">
-                                <div className="font-semibold text-[#fcfcfc]">
-                                  {row.order.buyerName}
-                                </div>
-                                <div className="font-mono text-[11px] text-[#9b98a6]">
-                                  {row.order.buyerEmail}
-                                </div>
-                                <div className="font-mono text-[10px] text-[#6d6a7a]">
-                                  {row.order.orderId}
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-3 font-mono font-semibold tabular-nums text-emerald-400 whitespace-nowrap">
-                                ${row.order.totalUsd.toFixed(2)}
-                              </td>
-                              <td className="py-2.5 px-3 text-[11px] text-[#c9c6d4]">
-                                <div>{row.order.paymentMethod}</div>
-                                <div className="font-mono text-[10px] text-[#8e8b9b] mt-0.5">
-                                  {formatDateTimeShort(row.order.paidAtMs)}
-                                </div>
-                              </td>
-                              <td className="py-2.5 pl-3 text-right">
-                                {row.downloaded ? (
-                                  <div className="inline-flex flex-col items-end gap-1">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px]">
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>
-                                        Downloaded ({row.downloadCount})
+                          {activeAnalytics.buyers.map((row) => {
+                            const orderCheck = paypalOrderChecks[row.order.orderId];
+                            const isQaTest =
+                              orderCheck?.kind === 'qa-test' ||
+                              row.order.orderId.startsWith('TEST-');
+                            const isFree =
+                              orderCheck?.kind === 'free' ||
+                              row.order.orderId.startsWith('FREE-');
+                            const isPayPalVerified =
+                              orderCheck?.kind === 'paypal-live' && orderCheck.verified;
+
+                            return (
+                              <tr key={row.order.orderId} className="align-top">
+                                <td className="py-2.5 pr-3">
+                                  <div className="font-semibold text-[#fcfcfc]">
+                                    {row.order.buyerName}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-[#9b98a6]">
+                                    {row.order.buyerEmail}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-[#6d6a7a]">
+                                    {row.order.orderId}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono font-semibold tabular-nums text-emerald-400 whitespace-nowrap">
+                                  ${row.order.totalUsd.toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] text-[#c9c6d4] space-y-1">
+                                  <div>{row.order.paymentMethod}</div>
+                                  <div>
+                                    {isPayPalVerified ? (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px]">
+                                        <ShieldCheck className="w-3 h-3" />
+                                        <span>PayPal Paid · Money Received</span>
                                       </span>
-                                    </span>
-                                    {row.downloadedFiles.length > 0 && (
-                                      <span className="font-mono text-[10px] text-[#9b98a6] max-w-[200px] truncate">
-                                        {row.downloadedFiles.join(', ')}
+                                    ) : isQaTest ? (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-amber-500/12 border border-amber-400/35 text-amber-300 font-mono text-[10px]">
+                                        <AlertTriangle className="w-3 h-3" />
+                                        <span>QA Test Bypass (No Charge)</span>
+                                      </span>
+                                    ) : isFree ? (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 font-mono text-[10px]">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        <span>Free Release</span>
+                                      </span>
+                                    ) : orderCheck ? (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-red-500/15 border border-red-400/40 text-red-300 font-mono text-[10px]">
+                                        <ShieldAlert className="w-3 h-3" />
+                                        <span>
+                                          Unverified ({orderCheck.paypalStatus || 'Not Captured'})
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-white/5 border border-white/15 text-[#9b98a6] font-mono text-[10px]">
+                                        <Clock className="w-3 h-3" />
+                                        <span>Checking PayPal...</span>
                                       </span>
                                     )}
                                   </div>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-amber-500/12 border border-amber-400/35 text-amber-200 font-mono text-[10px]">
-                                    <Clock className="w-3 h-3" />
-                                    <span>Paid · Pending Download</span>
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
+                                  <div className="font-mono text-[10px] text-[#8e8b9b]">
+                                    {formatDateTimeShort(row.order.paidAtMs)}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 pl-3 text-right">
+                                  {row.downloaded ? (
+                                    <div className="inline-flex flex-col items-end gap-1">
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px]">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        <span>
+                                          Downloaded ({row.downloadCount})
+                                        </span>
+                                      </span>
+                                      {row.downloadedFiles.length > 0 && (
+                                        <span className="font-mono text-[10px] text-[#9b98a6] max-w-[200px] truncate">
+                                          {row.downloadedFiles.join(', ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-amber-500/12 border border-amber-400/35 text-amber-200 font-mono text-[10px]">
+                                      <Clock className="w-3 h-3" />
+                                      <span>Paid · Pending Download</span>
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1382,11 +1570,11 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                       className="h-11 px-4 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/18 text-xs font-semibold text-[#fcfcfc] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       <CloudUpload className="w-4 h-4 text-[#fe1e34] shrink-0" />
-                      <span className="truncate">Direct Server (Current Session)</span>
+                      <span className="truncate">Quick Cloud CDN (≤10 MB · Permanent)</span>
                     </button>
                   </div>
                   <p className="text-[11px] text-[#8e8b9b]">
-                    Use Google Drive upload for permanent cross-deploy streaming to every visitor worldwide; direct server files live on the active container disk.
+                    Both upload options store 3D files permanently in the cloud for every visitor across Live &amp; Shared links (use Google Drive for files larger than 10 MB).
                   </p>
 
                   {uploading3D && (
@@ -1441,11 +1629,25 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                       </div>
 
                       <div className="space-y-2">
-                        {draftFiles.map((file, idx) => (
+                        {draftFiles.map((file, idx) => {
+                          const isBrokenLocal =
+                            Boolean(file.modelUrl?.startsWith('/api/products/local-model/')) &&
+                            missingLocalUrls[file.modelUrl];
+                          return (
                           <div
                             key={file.id}
-                            className="rounded-[10px] bg-[#0c0c10] border border-white/10 p-3 space-y-2"
+                            className={`rounded-[10px] bg-[#0c0c10] border p-3 space-y-2 ${
+                              isBrokenLocal ? 'border-amber-400/55' : 'border-white/10'
+                            }`}
                           >
+                            {isBrokenLocal && (
+                              <div className="flex items-center gap-2 rounded-[8px] bg-amber-500/12 border border-amber-400/35 px-2.5 py-1.5 text-[11px] text-amber-200">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                <span>
+                                  Temporary server file missing/expired ({file.fileName || '3D file'}). Remove this entry and re-upload via Quick Cloud CDN or Google Drive, then click Save.
+                                </span>
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 text-[11px] font-mono">
                                 <span className="px-1.5 py-0.5 rounded-[5px] bg-[#fe1e34]/20 text-[#ff8a96]">
@@ -1455,6 +1657,11 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                                 {file.fileSizeBytes > 0 && (
                                   <span className="text-[#8e8b9b]">
                                     {formatFileSize(file.fileSizeBytes)}
+                                  </span>
+                                )}
+                                {file.modelUrl?.startsWith('https://res.cloudinary.com/') && (
+                                  <span className="px-1.5 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 text-[10px]">
+                                    Cloud CDN
                                   </span>
                                 )}
                                 {file.driveShareUrl && (
@@ -1554,7 +1761,8 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               </select>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}

@@ -856,11 +856,11 @@ export const DesignRequestModal: React.FC<DesignRequestModalProps> = ({
                     />
 
                     <p className="text-sm sm:text-[15px] text-[#c4c1cb] leading-relaxed">
-                      Thanks, <strong className="text-[#fcfcfc] font-semibold">{submittedRecord.name}</strong>. Our 3D team is reviewing your request and will send your custom quote to{' '}
+                      Thanks, <strong className="text-[#fcfcfc] font-semibold">{submittedRecord.name}</strong>. We&apos;ve emailed a confirmation copy to{' '}
                       <span className="text-[#fcfcfc] underline decoration-white/30 underline-offset-4">
                         {submittedRecord.email}
                       </span>{' '}
-                      within 12 hours.
+                      and our 3D team will send your custom quote within 12 hours.
                     </p>
                   </div>
 

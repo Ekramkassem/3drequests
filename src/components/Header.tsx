@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { PageType } from '../types.ts';
-import { ArrowUpRight, Menu, X, Check, Copy, Sparkles, Flame } from 'lucide-react';
+import { ArrowUpRight, Menu, X, Check, Copy, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence, useScroll, useSpring } from 'framer-motion';
 import { soundFX } from '../utils/soundFX.ts';
 
@@ -104,14 +104,19 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <a
               href="#home"
+              aria-label="3D Requests Home"
               onClick={(e) => {
                 e.preventDefault();
                 handleNav('home');
               }}
-              className="group flex items-baseline gap-1 sm:gap-1.5 font-display text-[13px] sm:text-xl font-extrabold tracking-tight text-[#fcfcfc] hover:text-[#d4d2d2] transition-colors whitespace-nowrap"
+              className="group inline-flex items-center shrink-0 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fe1e34] rounded-md"
             >
-              <span className="tracking-tighter">3D REQUESTS</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34] group-hover:scale-125 transition-transform" />
+              <img
+                src="/assets/aistudio/3D_Requests_wordmark_with_red_R_2eddeb08.png"
+                alt="3D Requests"
+                className="h-[56px] w-[174px] ml-[11px] -mr-[7px] mt-[3px] object-contain select-none"
+                draggable={false}
+              />
             </a>
 
             <span className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.025] backdrop-blur-md border border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)] text-[9px] font-mono tracking-[0.18em] text-[#d4d2b2] uppercase">
@@ -151,21 +156,8 @@ export const Header: React.FC<HeaderProps> = ({
             </nav>
           </div>
 
-          {/* Far Right: Black Friday 60% Off Spotlight, Submit Request CTA & Mobile Menu */}
+          {/* Far Right: Submit Request CTA & Mobile Menu */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <button
-              type="button"
-              data-testid="header-black-friday-btn"
-              onClick={() => handleNav('black-friday')}
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-[9px] sm:rounded-[10px] text-[9px] sm:text-[11px] font-mono font-extrabold uppercase tracking-[0.06em] sm:tracking-[0.1em] transition-all cursor-pointer whitespace-nowrap ${
-                currentPage === 'black-friday'
-                  ? 'bg-[#fe1e34] text-white shadow-[0_0_24px_rgba(254,30,52,0.75)] border border-[#ff7585]'
-                  : 'bg-[#fe1e34]/15 hover:bg-[#fe1e34] text-[#ff7b8a] hover:text-white border border-[#fe1e34]/50 shadow-[0_0_18px_rgba(254,30,52,0.3)]'
-              }`}
-            >
-              <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#fe1e34] group-hover:text-white shrink-0" />
-              <span>Black Friday · $100</span>
-            </button>
 
             <button
               type="button"
@@ -286,33 +278,6 @@ export const Header: React.FC<HeaderProps> = ({
                       );
                     })}
 
-                    <motion.button
-                      initial={{ opacity: 0, x: 25 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{
-                        duration: 0.55,
-                        delay: 0.06 + navLinks.length * 0.05,
-                        ease: [0.18, 0.82, 0.22, 1],
-                      }}
-                      type="button"
-                      onClick={() => handleNav('black-friday')}
-                      className={`group flex items-baseline justify-between text-left py-2 border-b transition-colors cursor-pointer ${
-                        currentPage === 'black-friday'
-                          ? 'border-[#fe1e34]/80'
-                          : 'border-[#fe1e34]/25 hover:border-[#fe1e34]/70'
-                      }`}
-                    >
-                      <div className="flex items-baseline gap-3">
-                        <span className="text-[11px] font-mono text-[#fe1e34]">
-                          {String(navLinks.length + 1).padStart(2, '0')} //
-                        </span>
-                        <span className="inline-flex items-center gap-2 font-display text-2xl sm:text-3xl md:text-4xl font-extrabold uppercase tracking-tight text-[#ff7b8a] group-hover:text-[#fe1e34] transition-colors">
-                          <Flame className="w-5 h-5 sm:w-6 sm:h-6 text-[#fe1e34] shrink-0" />
-                          <span>Black Friday · 60% OFF</span>
-                        </span>
-                      </div>
-                      <ArrowUpRight className="w-5 h-5 text-[#fe1e34] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
-                    </motion.button>
                   </div>
                 </div>
 

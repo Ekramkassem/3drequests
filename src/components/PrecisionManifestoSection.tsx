@@ -1,5 +1,4 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { ArrowDown } from 'lucide-react';
 
 interface PrecisionManifestoSectionProps {
   onExploreDisciplines?: () => void;
@@ -10,9 +9,7 @@ const MANIFESTO_TEXT =
 
 const WORDS = MANIFESTO_TEXT.split(' ');
 
-export const PrecisionManifestoSection: React.FC<PrecisionManifestoSectionProps> = ({
-  onExploreDisciplines,
-}) => {
+export const PrecisionManifestoSection: React.FC<PrecisionManifestoSectionProps> = () => {
   const sectionRef = useRef<HTMLElement>(null);
   const [scrollProgress, setScrollProgress] = useState<number>(0);
   const [hoveredPin, setHoveredPin] = useState<number | null>(null);
@@ -93,15 +90,6 @@ export const PrecisionManifestoSection: React.FC<PrecisionManifestoSectionProps>
       ref={sectionRef}
       className="relative max-w-7xl mx-auto px-6 sm:px-8 py-12 sm:py-20 scroll-mt-24"
     >
-      {/* Top Convex SVG Membrane Divider */}
-      <div className="mb-10 flex items-center justify-between border-b border-[#262525] pb-4 text-[10px] font-mono uppercase tracking-[0.25em] text-[#fe1e34]">
-        <div className="flex items-center gap-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#fe1e34] animate-pulse" />
-          <span>[01 // STUDIO PHILOSOPHY & TECHNICAL STANDARD]</span>
-        </div>
-        <span className="text-[#737373]">SCROLL-SCRUBBED PRECISION MANIFESTO</span>
-      </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
         {/* Full-Width Word-by-Word Scroll-Illuminated Manifesto (Emblematica M-05 + M-07) */}
         <div className="lg:col-span-12 space-y-6">
@@ -195,18 +183,6 @@ export const PrecisionManifestoSection: React.FC<PrecisionManifestoSectionProps>
             })}
           </div>
 
-          {onExploreDisciplines && (
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={onExploreDisciplines}
-                className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-[0.2em] text-[#fe1e34] hover:text-[#fcfcfc] transition-colors font-semibold"
-              >
-                <span>EXPLORE OUR 8 CORE DISCIPLINES</span>
-                <ArrowDown className="w-3.5 h-3.5 animate-bounce" />
-              </button>
-            </div>
-          )}
         </div>
 
       </div>

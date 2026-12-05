@@ -11,7 +11,6 @@ interface FooterProps {
 export const Footer: React.FC<FooterProps> = ({
   onNavigate,
   onRequestClick,
-  onReplayIntro,
 }) => {
   const currentYear = new Date().getFullYear();
 
@@ -72,11 +71,6 @@ export const Footer: React.FC<FooterProps> = ({
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('black-friday')} className="text-[#fe1e34] hover:text-[#ff7585] font-medium transition-colors">
-                  Black Friday · $100 Offer
-                </button>
-              </li>
-              <li>
                 <button type="button" onClick={() => handleNav('about')} className="hover:text-[#fcfcfc] transition-colors">
                   About the Studio
                 </button>
@@ -101,7 +95,7 @@ export const Footer: React.FC<FooterProps> = ({
                 </button>
               </li>
               <li>
-                <button type="button" onClick={() => handleNav('black-friday')} className="hover:text-[#fcfcfc] transition-colors">
+                <button type="button" onClick={() => handleNav('portfolio')} className="hover:text-[#fcfcfc] transition-colors">
                   Character Modeling &amp; Sculpting
                 </button>
               </li>
@@ -161,18 +155,6 @@ export const Footer: React.FC<FooterProps> = ({
         <div className="pt-8 border-t border-[#262525] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#525252] font-mono">
           <div className="flex items-center gap-3">
             <span>© {currentYear} 3D Requests Studio. All rights reserved.</span>
-            {onReplayIntro && (
-              <>
-                <span aria-hidden="true" className="text-[#262525]">·</span>
-                <button
-                  type="button"
-                  onClick={onReplayIntro}
-                  className="hover:text-[#fe1e34] transition-colors underline underline-offset-4 decoration-[#262525] hover:decoration-[#fe1e34]"
-                >
-                  Replay Studio Intro
-                </button>
-              </>
-            )}
           </div>
           <div className="flex items-center gap-4 text-[10px] tracking-[0.15em]">
             <span>EXCEPTIONAL 3D VISUAL QUALITY</span>

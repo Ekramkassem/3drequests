@@ -204,11 +204,11 @@ function StudioAppShell() {
         robots: 'index, follow',
       },
       'black-friday': {
-        title: 'Custom 3D Character Commissions ($100) — 3d requests',
+        title: 'Offer Expired — Black Friday Promotion Ended | 3d requests',
         description:
-          'Lock in a custom sculpted 3D character or collectible bust for 60% off. Includes watertight STL files for 3D printing or game-ready FBX/GLB assets.',
+          'This seasonal Black Friday 3D character offer has expired. Explore our portfolio or submit a standard custom 3D design request.',
         path: '/black-friday',
-        robots: 'index, follow',
+        robots: 'noindex, follow',
       },
       about: {
         title: 'About Our 3D Engineering Studio — 3d requests',
@@ -498,8 +498,7 @@ function StudioAppShell() {
               {currentPage === 'black-friday' && (
                 <BlackFridayCharactersPage
                   onNavigate={handleNavigate}
-                  onSelectProject={handleSelectProject}
-                  onOpenPortfolioSector={handleOpenPortfolioSector}
+                  onRequestClick={handleOpenBriefing}
                 />
               )}
 

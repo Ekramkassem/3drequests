@@ -871,9 +871,8 @@ async function startServer() {
   // ============================================================================
 
   const PAYPAL_BASE_PRICE_USD = 250;
-  const PAYPAL_BF60_PRICE_USD = 100;
   const PAYPAL_SECRET_99_PRICE_USD = 0.5;
-  const PAYPAL_PROMO_CODE = 'BF60';
+  const PAYPAL_EXPIRED_PROMO_CODES = new Set(['BF60']);
   const PAYPAL_SECRET_99_CODES = new Set(['TEST99']);
   const PAYPAL_LIVE_API_BASE = 'https://api-m.paypal.com';
   const PAYPAL_ORDER_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
@@ -885,14 +884,6 @@ async function startServer() {
     discountAmount: number;
   } {
     const normalized = typeof rawPromo === 'string' ? rawPromo.trim().toUpperCase() : '';
-    if (normalized === PAYPAL_PROMO_CODE) {
-      return {
-        promoApplied: PAYPAL_PROMO_CODE,
-        discountPercent: 60,
-        finalAmount: PAYPAL_BF60_PRICE_USD,
-        discountAmount: Number((PAYPAL_BASE_PRICE_USD - PAYPAL_BF60_PRICE_USD).toFixed(2)),
-      };
-    }
     if (PAYPAL_SECRET_99_CODES.has(normalized)) {
       return {
         promoApplied: normalized,
@@ -994,14 +985,15 @@ async function startServer() {
       clientId,
       clientIdConfigured: Boolean(clientId),
       serverSecretConfigured: Boolean(clientSecret),
-      promoCode: PAYPAL_PROMO_CODE,
+      offerExpired: true,
+      promoCode: null,
       originalPriceUsd: PAYPAL_BASE_PRICE_USD,
-      discountedPriceUsd: PAYPAL_BF60_PRICE_USD,
-      discountPercent: 60,
+      discountedPriceUsd: PAYPAL_BASE_PRICE_USD,
+      discountPercent: 0,
     });
   });
 
-  // Create PayPal Guest Checkout Order (validates redeemable code BF60 or secret 99% code on server)
+  // Create PayPal Guest Checkout Order (rejects expired Black Friday BF60 code)
   app.post('/api/paypal/create-order', async (req, res) => {
     const { promoCode, characterIdea, deliverableStyle, buyerEmail, buyerName } = (req.body ||
       {}) as {
@@ -1011,6 +1003,16 @@ async function startServer() {
       buyerEmail?: string;
       buyerName?: string;
     };
+
+    const normalizedPromo = typeof promoCode === 'string' ? promoCode.trim().toUpperCase() : '';
+    if (PAYPAL_EXPIRED_PROMO_CODES.has(normalizedPromo)) {
+      res.status(410).json({
+        ok: false,
+        offerExpired: true,
+        error: 'Offer expired. The Black Friday (BF60) promotion has ended.',
+      });
+      return;
+    }
 
     const { promoApplied, discountPercent, finalAmount, discountAmount } =
       resolvePayPalPromoPricing(promoCode);
@@ -2637,8 +2639,13 @@ async function startServer() {
     const distPath = fs.existsSync(path.join(__dirname, 'dist'))
       ? path.join(__dirname, 'dist')
       : path.join(process.cwd(), 'dist');
+    const distIndexPath = path.join(distPath, 'index.html');
+    const cachedIndexHtml = fs.existsSync(distIndexPath)
+      ? fs.readFileSync(distIndexPath, 'utf8')
+      : '';
     app.use(
       express.static(distPath, {
+        index: false,
         maxAge: '7d',
         setHeaders: (res, filePath) => {
           if (
@@ -2659,7 +2666,29 @@ async function startServer() {
       if (/^\/(crm|cms|admin|services)(\/|$)/i.test(req.path)) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       }
-      res.sendFile(path.join(distPath, 'index.html'), (err) => {
+      if (cachedIndexHtml) {
+        const forwardedHost = String(
+          req.headers['x-forwarded-host'] || req.headers.host || ''
+        )
+          .split(',')[0]
+          .trim();
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+          .split(',')[0]
+          .trim();
+        const isLocal = !forwardedHost || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(forwardedHost);
+        const proto = forwardedProto === 'http' ? 'https' : forwardedProto || req.protocol || 'https';
+        const html =
+          !isLocal && forwardedHost
+            ? cachedIndexHtml.replaceAll(
+                'https://3drequests.com/assets/aistudio/Sculptural_titanium_fan_with_red_wireframe_352aac26.png',
+                `${proto}://${forwardedHost}/assets/aistudio/Sculptural_titanium_fan_with_red_wireframe_352aac26.png`
+              )
+            : cachedIndexHtml;
+        res.setHeader('Cache-Control', 'no-cache');
+        res.type('html').send(html);
+        return;
+      }
+      res.sendFile(distIndexPath, (err) => {
         if (err) next(err);
       });
     });

@@ -1160,11 +1160,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
         className="relative z-20 bg-[#080808]/[0.08] backdrop-blur-sm pt-24 sm:pt-32 pb-32 sm:pb-44 px-6 sm:px-12 border-b border-white/[0.07]"
       >
         <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12 sm:mb-16">
-            <span className="inline-flex items-center gap-2 px-4 py-1 rounded-full bg-white/[0.02] backdrop-blur-md border border-white/[0.08] text-[10px] sm:text-[11px] font-mono font-extrabold uppercase tracking-[0.2em] text-[#fe1e34]">
-              03 // 4-STAGE PRODUCTION METHOD
-            </span>
-          </div>
+          <div className="text-center mb-12 sm:mb-16" />
 
           <h3 className="text-center font-display font-extrabold text-[clamp(1.95rem,4.5vw,4.3rem)] leading-[1.08] tracking-[-0.03em] [text-wrap:balance]">
             {CREATIVE_METHOD_TOKENS.map((token, idx) => {
@@ -1275,11 +1271,7 @@ export const EmblematicaIntegratedSections: React.FC<EmblematicaIntegratedSectio
         </div>
 
         <div className="max-w-[1380px] mx-auto px-6 sm:px-12 pt-4 pb-16">
-          <div className="text-center mb-3">
-            <span className="inline-flex items-center gap-2 px-4 py-1 rounded-full glass-panel text-[10px] font-mono font-extrabold uppercase tracking-[0.22em] text-[#fe1e34]">
-              04 // THE 3D REQUESTS ATELIER
-            </span>
-          </div>
+          <div className="text-center mb-3" />
 
           {/* Giant Centered Headline */}
           <h3 className="relative z-20 text-center font-display font-extrabold text-[clamp(2.1rem,4.6vw,4.25rem)] leading-[1.02] tracking-[-0.035em] text-[#FCFCFC] max-w-4xl mx-auto mb-10 [text-wrap:balance]">

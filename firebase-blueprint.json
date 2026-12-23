@@ -453,7 +453,10 @@
               "modelUrl": { "type": "string", "maxLength": 2000 },
               "driveFileId": { "type": "string", "maxLength": 128 },
               "driveShareUrl": { "type": "string", "maxLength": 1000 },
-              "driveDownloadUrl": { "type": "string", "maxLength": 1000 }
+              "driveDownloadUrl": { "type": "string", "maxLength": 1000 },
+              "proceduralPreset": { "type": "string", "enum": ["mecha-helm", "chrono-core", "sentinel-bust"] },
+              "allowPreview": { "type": "boolean", "description": "Whether this file is shown in the public interactive 3D preview." },
+              "allowDownload": { "type": "boolean", "description": "Whether this file is unlocked for post-payment download." }
             }
           }
         },

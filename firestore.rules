@@ -195,7 +195,8 @@ service cloud.firestore {
       return item is map
         && item.keys().hasOnly([
           'id', 'label', 'fileName', 'format', 'fileSizeBytes',
-          'modelUrl', 'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'proceduralPreset'
+          'modelUrl', 'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'proceduralPreset',
+          'allowPreview', 'allowDownload'
         ])
         && item.keys().hasAll([
           'id', 'label', 'fileName', 'format', 'fileSizeBytes',
@@ -210,7 +211,9 @@ service cloud.firestore {
         && isStringBounded(item.driveFileId, 0, 128)
         && isStringBounded(item.driveShareUrl, 0, 1000)
         && isStringBounded(item.driveDownloadUrl, 0, 1000)
-        && (!('proceduralPreset' in item) || item.proceduralPreset in ['mecha-helm', 'chrono-core', 'sentinel-bust']);
+        && (!('proceduralPreset' in item) || item.proceduralPreset in ['mecha-helm', 'chrono-core', 'sentinel-bust'])
+        && (!('allowPreview' in item) || item.allowPreview is bool)
+        && (!('allowDownload' in item) || item.allowDownload is bool);
     }
 
     function isValidStudioProductData(data, productId) {

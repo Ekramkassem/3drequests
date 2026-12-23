@@ -24,8 +24,9 @@ import {
   calculateProductPricing,
   formatFileSize,
   isSecretTestBypassEmail,
+  resolveDownloadFiles,
   resolveFileAssetPreviewUrl,
-  resolveProductFiles,
+  resolvePreviewFiles,
 } from '../../utils/productDeliveryMath.ts';
 import {
   fetchStudioProductBySlug,
@@ -151,9 +152,9 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
       if (loaded) {
         setProduct(loaded);
         setNotFound(false);
-        const resolvedFiles = resolveProductFiles(loaded);
-        setActiveVersionId(resolvedFiles[0]?.id || '');
-        if (resolvedFiles.length > 1) {
+        const resolvedPreviewFiles = resolvePreviewFiles(loaded);
+        setActiveVersionId(resolvedPreviewFiles[0]?.id || '');
+        if (resolvedPreviewFiles.length > 1) {
           setShowVersionModal(true);
         }
         if (trackedSlugRef.current !== loaded.slug) {
@@ -264,12 +265,19 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     return calculateProductPricing(product.priceUsd, product.taxMode, product.taxValue);
   }, [product]);
 
-  const files = useMemo(() => (product ? resolveProductFiles(product) : []), [product]);
+  const previewFiles = useMemo(
+    () => (product ? resolvePreviewFiles(product) : []),
+    [product]
+  );
+  const downloadFiles = useMemo(
+    () => (product ? resolveDownloadFiles(product) : []),
+    [product]
+  );
 
   const activeFile = useMemo(() => {
-    if (!files.length) return null;
-    return files.find((f) => f.id === activeVersionId) || files[0];
-  }, [files, activeVersionId]);
+    if (!previewFiles.length) return null;
+    return previewFiles.find((f) => f.id === activeVersionId) || previewFiles[0];
+  }, [previewFiles, activeVersionId]);
 
   const previewUrl = useMemo(() => {
     return activeFile ? resolveFileAssetPreviewUrl(activeFile) : null;
@@ -906,10 +914,14 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
     );
   }
 
-  const totalBundleSizeBytes = files.reduce((sum, f) => sum + (f.fileSizeBytes || 0), 0);
+  const totalBundleSizeBytes = downloadFiles.reduce(
+    (sum, f) => sum + (f.fileSizeBytes || 0),
+    0
+  );
   const includedFormatsLabel = Array.from(
-    new Set(files.map((f) => `.${f.format.toUpperCase()}`))
+    new Set(downloadFiles.map((f) => `.${f.format.toUpperCase()}`))
   ).join(', ');
+  const primaryDeliveryFile = downloadFiles[0] || null;
 
   return (
     <div
@@ -927,7 +939,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             proceduralPreset={activeFile?.proceduralPreset || product.proceduralPreset}
             productName={product.name}
             activeFileLabel={activeFile?.label || product.name}
-            versions={files}
+            versions={previewFiles}
             activeVersionId={activeFile?.id}
             paused={showVersionModal}
             onSelectVersion={handleSelectVersionTab}
@@ -942,16 +954,24 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             <div className="flex items-center justify-between gap-3 text-xs text-[#9b98a6]">
               <div className="flex items-center gap-2">
                 <span className="font-mono uppercase text-[#fe1e34] font-semibold">
-                  {(activeFile?.format || product.modelFormat).toUpperCase()}
+                  {downloadFiles.length > 1
+                    ? includedFormatsLabel.replaceAll('.', '')
+                    : (primaryDeliveryFile?.format || activeFile?.format || product.modelFormat).toUpperCase()}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
-                  {formatFileSize(activeFile?.fileSizeBytes || product.modelFileSizeBytes)}
+                  {formatFileSize(
+                    downloadFiles.length > 1
+                      ? totalBundleSizeBytes
+                      : primaryDeliveryFile?.fileSizeBytes ??
+                          activeFile?.fileSizeBytes ??
+                          product.modelFileSizeBytes
+                  )}
                 </span>
-                {files.length > 1 && (
+                {downloadFiles.length > 1 && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono text-[#22d3ee]">{files.length} Files</span>
+                    <span className="font-mono text-[#22d3ee]">{downloadFiles.length} Files</span>
                   </>
                 )}
               </div>
@@ -1380,20 +1400,20 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
                   <ShieldCheck className="w-3.5 h-3.5 text-[#22d3ee] shrink-0" />
                   <span>Instant redirect to Google Drive & Direct Download upon payment</span>
                 </div>
-                {files.length > 1 ? (
+                {downloadFiles.length > 1 ? (
                   <div className="flex items-center gap-2">
                     <Check className="w-3.5 h-3.5 text-[#fe1e34] shrink-0" />
                     <span className="truncate font-mono text-[11px] text-[#c7c4d4]">
-                      Includes {files.length} files ({includedFormatsLabel}
+                      Includes {downloadFiles.length} files ({includedFormatsLabel}
                       {totalBundleSizeBytes > 0 ? ` · ${formatFileSize(totalBundleSizeBytes)}` : ''})
                     </span>
                   </div>
                 ) : (
-                  product.modelFileName && (
+                  primaryDeliveryFile?.fileName && (
                     <div className="flex items-center gap-2">
                       <Check className="w-3.5 h-3.5 text-[#fe1e34] shrink-0" />
                       <span className="truncate font-mono text-[11px] text-[#c7c4d4]">
-                        Includes: {product.modelFileName}
+                        Includes: {primaryDeliveryFile.fileName}
                       </span>
                     </div>
                   )
@@ -1405,7 +1425,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
       </div>
 
       {/* Multi-File Version Chooser Popup on Initial Arrival */}
-      {showVersionModal && files.length > 1 && (
+      {showVersionModal && previewFiles.length > 1 && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1418,7 +1438,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.18em] text-[#22d3ee]">
                   <Layers className="w-3.5 h-3.5" />
-                  <span>{files.length} 3D Versions Available</span>
+                  <span>{previewFiles.length} 3D Versions Available</span>
                 </div>
                 <h2
                   id="version-chooser-title"
@@ -1441,7 +1461,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             </div>
 
             <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
-              {files.map((file, idx) => {
+              {previewFiles.map((file, idx) => {
                 const isPending = pendingModalVersionId === file.id;
                 const isSelected = activeFile?.id === file.id && !pendingModalVersionId;
                 return (

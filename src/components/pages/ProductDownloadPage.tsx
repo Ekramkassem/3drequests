@@ -21,8 +21,8 @@ import type {
 } from '../../types.ts';
 import {
   formatFileSize,
+  resolveDownloadFiles,
   resolveFileAssetDownloadLinks,
-  resolveProductFiles,
 } from '../../utils/productDeliveryMath.ts';
 import {
   fetchStudioProductBySlug,
@@ -413,7 +413,7 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
     }
   }, [isLoading, captureError, product, receipt]);
 
-  const files = useMemo(() => (product ? resolveProductFiles(product) : []), [product]);
+  const files = useMemo(() => (product ? resolveDownloadFiles(product) : []), [product]);
   const primaryFile = files[0] || null;
   const primaryLinks = useMemo(
     () => (primaryFile ? resolveFileAssetDownloadLinks(primaryFile) : { directUrl: null, driveUrl: null }),
@@ -589,10 +589,11 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
               Thank You! Your 3D Model Is Ready
             </h1>
             <p className="text-sm text-[#b2afc0] max-w-lg mx-auto">
-              Your payment has been verified and{' '}
-              {files.length > 1
-                ? `all ${files.length} production 3D files are unlocked for immediate download.`
-                : 'your production 3D file is unlocked for immediate download.'}
+              {files.length === 0
+                ? 'Your payment has been verified, but no downloadable delivery files are assigned to this product yet.'
+                : files.length > 1
+                  ? `Your payment has been verified and all ${files.length} production 3D files are unlocked for immediate download.`
+                  : 'Your payment has been verified and your production 3D file is unlocked for immediate download.'}
             </p>
             {receipt.invoiceEmailSent && receipt.buyerEmail && (
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[8px] bg-emerald-500/10 border border-emerald-400/30 text-xs font-mono text-emerald-300 mt-1">
@@ -633,14 +634,16 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{formatFileSize(totalSizeBytes)}</span>
                   </>
-                ) : (
+                ) : primaryFile ? (
                   <>
-                    <span>{product.modelFileName || `${product.slug}.${product.modelFormat}`}</span>
+                    <span>{primaryFile.fileName || `${product.slug}.${primaryFile.format}`}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{product.modelFormat.toUpperCase()}</span>
+                    <span>{primaryFile.format.toUpperCase()}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{formatFileSize(product.modelFileSizeBytes)}</span>
+                    <span className="tabular-nums">{formatFileSize(primaryFile.fileSizeBytes)}</span>
                   </>
+                ) : (
+                  <span className="text-amber-300">No delivery files assigned yet</span>
                 )}
               </div>
             </div>
@@ -765,53 +768,55 @@ export const ProductDownloadPage: React.FC<ProductDownloadPageProps> = ({
                 })}
               </div>
             </div>
-          ) : (
-            primaryFile && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ) : primaryFile ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={downloadingFileId === primaryFile.id}
+                onClick={() => handleDownloadFile(primaryFile)}
+                className="h-12 px-5 rounded-[12px] bg-[#fe1e34] hover:bg-[#e3182c] text-white font-semibold text-sm inline-flex items-center justify-center gap-2.5 shadow-[0_12px_32px_rgba(254,30,52,0.3)] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>
+                  {downloadingFileId === primaryFile.id
+                    ? 'Preparing 3D File...'
+                    : 'Download 3D Model Directly'}
+                </span>
+              </button>
+
+              {primaryLinks.driveUrl ? (
+                <a
+                  href={primaryLinks.driveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    soundFX.playSelect();
+                    trackDownload(primaryFile);
+                  }}
+                  className="h-12 px-5 rounded-[12px] bg-[#181822] hover:bg-[#222230] border border-white/18 hover:border-[#22d3ee]/70 text-[#fcfcfc] font-semibold text-sm inline-flex items-center justify-center gap-2.5 transition-colors"
+                >
+                  <HardDrive className="w-4 h-4 text-[#22d3ee] shrink-0" />
+                  <span>Open in Google Drive</span>
+                  <ExternalLink className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                </a>
+              ) : (
                 <button
                   type="button"
-                  disabled={downloadingFileId === primaryFile.id}
-                  onClick={() => handleDownloadFile(primaryFile)}
-                  className="h-12 px-5 rounded-[12px] bg-[#fe1e34] hover:bg-[#e3182c] text-white font-semibold text-sm inline-flex items-center justify-center gap-2.5 shadow-[0_12px_32px_rgba(254,30,52,0.3)] transition-colors cursor-pointer disabled:opacity-60"
+                  onClick={() => {
+                    soundFX.playSelect();
+                    onOpenProduct(product.slug);
+                  }}
+                  className="h-12 px-5 rounded-[12px] bg-[#181822] hover:bg-[#222230] border border-white/18 text-[#fcfcfc] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>
-                    {downloadingFileId === primaryFile.id
-                      ? 'Preparing 3D File...'
-                      : 'Download 3D Model Directly'}
-                  </span>
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>Back to 3D Inspector</span>
                 </button>
-
-                {primaryLinks.driveUrl ? (
-                  <a
-                    href={primaryLinks.driveUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      soundFX.playSelect();
-                      trackDownload(primaryFile);
-                    }}
-                    className="h-12 px-5 rounded-[12px] bg-[#181822] hover:bg-[#222230] border border-white/18 hover:border-[#22d3ee]/70 text-[#fcfcfc] font-semibold text-sm inline-flex items-center justify-center gap-2.5 transition-colors"
-                  >
-                    <HardDrive className="w-4 h-4 text-[#22d3ee] shrink-0" />
-                    <span>Open in Google Drive</span>
-                    <ExternalLink className="w-3.5 h-3.5 opacity-75 shrink-0" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFX.playSelect();
-                      onOpenProduct(product.slug);
-                    }}
-                    className="h-12 px-5 rounded-[12px] bg-[#181822] hover:bg-[#222230] border border-white/18 text-[#fcfcfc] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4 shrink-0" />
-                    <span>Back to 3D Inspector</span>
-                  </button>
-                )}
-              </div>
-            )
+              )}
+            </div>
+          ) : (
+            <div className="rounded-[12px] bg-amber-500/10 border border-amber-400/35 p-4 text-center text-xs text-amber-200 leading-relaxed">
+              No downloadable delivery files are assigned to this product yet. Please contact studio support with your Order ID (<span className="font-mono">{receipt.orderId}</span>).
+            </div>
           )}
 
           {downloadStatus && (

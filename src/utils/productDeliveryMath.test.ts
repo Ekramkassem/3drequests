@@ -2,12 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aggregateProductAnalytics,
+  applyProductFileUsage,
   buildGoogleDriveLinks,
   calculateProductPricing,
   detect3DModelFormat,
   extractGoogleDriveFileId,
+  getProductFileUsage,
   isSecretTestBypassEmail,
   isValidProductSlug,
+  resolveDownloadFiles,
+  resolveModelPreviewUrl,
+  resolvePreviewFiles,
+  resolveProductDownloadLinks,
   resolveProductFiles,
   sanitizeProductForFirestore,
   slugifyProductSlug,
@@ -116,6 +122,114 @@ test('sanitizeProductForFirestore enforces bounded fields, calculated totals, an
   assert.equal(sanitized.updatedBy, 'admin-uid-123');
   assert.ok(Array.isArray(sanitized.files));
   assert.equal((sanitized.files as unknown[]).length, 2);
+});
+
+test('preview-only and download-only file roles strictly isolate showcase vs download vault', () => {
+  assert.deepEqual(applyProductFileUsage('both'), { allowPreview: true, allowDownload: true });
+  assert.deepEqual(applyProductFileUsage('preview-only'), {
+    allowPreview: true,
+    allowDownload: false,
+  });
+  assert.deepEqual(applyProductFileUsage('download-only'), {
+    allowPreview: false,
+    allowDownload: true,
+  });
+  assert.equal(getProductFileUsage({}), 'both');
+  assert.equal(getProductFileUsage({ allowPreview: true, allowDownload: false }), 'preview-only');
+  assert.equal(getProductFileUsage({ allowPreview: false, allowDownload: true }), 'download-only');
+
+  const mixedProduct = {
+    ...STARTER_DEMO_PRODUCTS[0],
+    files: [
+      {
+        id: 'preview-glb',
+        label: 'Interactive GLB',
+        fileName: 'showcase.glb',
+        format: 'glb' as const,
+        fileSizeBytes: 5_000_000,
+        modelUrl: 'https://res.cloudinary.com/demo/raw/upload/showcase.glb',
+        driveFileId: '',
+        driveShareUrl: '',
+        driveDownloadUrl: 'https://res.cloudinary.com/demo/raw/upload/showcase.glb',
+        allowPreview: true,
+        allowDownload: false,
+      },
+      {
+        id: 'delivery-stl',
+        label: 'Print STL',
+        fileName: 'printable-full.stl',
+        format: 'stl' as const,
+        fileSizeBytes: 42_000_000,
+        modelUrl: 'https://res.cloudinary.com/demo/raw/upload/printable-full.stl',
+        driveFileId: '',
+        driveShareUrl: '',
+        driveDownloadUrl: 'https://res.cloudinary.com/demo/raw/upload/printable-full.stl',
+        allowPreview: false,
+        allowDownload: true,
+      },
+      {
+        id: 'legacy-zip',
+        label: 'Legacy Textures',
+        fileName: 'textures.zip',
+        format: 'zip' as const,
+        fileSizeBytes: 12_000_000,
+        modelUrl: 'https://res.cloudinary.com/demo/raw/upload/textures.zip',
+        driveFileId: '',
+        driveShareUrl: '',
+        driveDownloadUrl: 'https://res.cloudinary.com/demo/raw/upload/textures.zip',
+      },
+    ],
+  };
+
+  const previewFiles = resolvePreviewFiles(mixedProduct);
+  assert.deepEqual(
+    previewFiles.map((f) => f.id),
+    ['preview-glb', 'legacy-zip']
+  );
+  assert.equal(
+    resolveModelPreviewUrl(mixedProduct),
+    'https://res.cloudinary.com/demo/raw/upload/showcase.glb'
+  );
+
+  const downloadFiles = resolveDownloadFiles(mixedProduct);
+  assert.deepEqual(
+    downloadFiles.map((f) => f.id),
+    ['delivery-stl', 'legacy-zip']
+  );
+  assert.equal(
+    resolveProductDownloadLinks(mixedProduct).directUrl,
+    'https://res.cloudinary.com/demo/raw/upload/printable-full.stl'
+  );
+
+  const downloadOnlyProduct = {
+    ...mixedProduct,
+    files: [mixedProduct.files[1]],
+  };
+  assert.equal(resolvePreviewFiles(downloadOnlyProduct).length, 0);
+  assert.equal(resolveModelPreviewUrl(downloadOnlyProduct), null);
+
+  const previewOnlyProduct = {
+    ...mixedProduct,
+    files: [mixedProduct.files[0]],
+  };
+  assert.equal(resolveDownloadFiles(previewOnlyProduct).length, 0);
+  assert.deepEqual(resolveProductDownloadLinks(previewOnlyProduct), {
+    directUrl: null,
+    driveUrl: null,
+  });
+
+  const sanitized = sanitizeProductForFirestore(mixedProduct, 'admin-uid');
+  const sanitizedFiles = sanitized.files as Array<{
+    id: string;
+    allowPreview: boolean;
+    allowDownload: boolean;
+  }>;
+  assert.equal(sanitizedFiles[0].allowPreview, true);
+  assert.equal(sanitizedFiles[0].allowDownload, false);
+  assert.equal(sanitizedFiles[1].allowPreview, false);
+  assert.equal(sanitizedFiles[1].allowDownload, true);
+  assert.equal(sanitizedFiles[2].allowPreview, true);
+  assert.equal(sanitizedFiles[2].allowDownload, true);
 });
 
 test('aggregateProductAnalytics deduplicates visitors, ranks countries, and joins paid orders with downloads', () => {

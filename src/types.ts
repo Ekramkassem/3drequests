@@ -190,6 +190,8 @@ export interface ProductPricingBreakdown {
   totalUsd: number;
 }
 
+export type ProductFileUsage = 'both' | 'preview-only' | 'download-only';
+
 export interface ProductFileAsset {
   id: string;
   label: string;
@@ -201,6 +203,8 @@ export interface ProductFileAsset {
   driveShareUrl: string;
   driveDownloadUrl: string;
   proceduralPreset?: ProceduralModelPreset;
+  allowPreview?: boolean;
+  allowDownload?: boolean;
 }
 
 export interface StudioProduct3D {

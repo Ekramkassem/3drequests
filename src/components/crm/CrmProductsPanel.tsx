@@ -36,12 +36,14 @@ import type {
   ProceduralModelPreset,
   ProductDownloadRecord,
   ProductFileAsset,
+  ProductFileUsage,
   ProductOrderReceipt,
   ProductViewRecord,
   StudioProduct3D,
 } from '../../types.ts';
 import {
   aggregateProductAnalytics,
+  applyProductFileUsage,
   buildGoogleDriveLinks,
   buildProductShareUrl,
   calculateProductPricing,
@@ -49,6 +51,9 @@ import {
   detect3DModelFormat,
   extractGoogleDriveFileId,
   formatFileSize,
+  getProductFileUsage,
+  isFileDownloadEnabled,
+  isFilePreviewEnabled,
   isValidProductSlug,
   PRODUCT_LIMITS,
   resolveProductFiles,
@@ -207,6 +212,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [uploadStage, setUploadStage] = useState<string>('');
   const [driveLinkInput, setDriveLinkInput] = useState<string>('');
+  const [uploadFileRole, setUploadFileRole] = useState<ProductFileUsage>('both');
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [missingLocalUrls, setMissingLocalUrls] = useState<Record<string, boolean>>({});
 
@@ -424,6 +430,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     setSelectedSlug(null);
     setDraft(createBlankProduct());
     setDriveLinkInput('');
+    setUploadFileRole('both');
     setSlugTouched(false);
   };
 
@@ -496,6 +503,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
         }
 
         const format = detect3DModelFormat(result.fileName);
+        const roleFlags = applyProductFileUsage(uploadFileRole);
         uploadedAssets.push({
           id: `drv_${Date.now().toString(36)}_${i}`,
           label: deriveVersionLabelFromFileName(result.fileName, draftFiles.length + i + 1),
@@ -507,6 +515,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
           driveShareUrl: result.shareUrl,
           driveDownloadUrl: result.directDownloadUrl,
           proceduralPreset: draft.proceduralPreset,
+          ...roleFlags,
         });
       }
 
@@ -584,6 +593,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
         }
 
         const resolvedFileName = data.fileName || file.name;
+        const roleFlags = applyProductFileUsage(uploadFileRole);
         uploadedAssets.push({
           id: `srv_${Date.now().toString(36)}_${i}`,
           label: deriveVersionLabelFromFileName(resolvedFileName, draftFiles.length + i + 1),
@@ -595,6 +605,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
           driveShareUrl: '',
           driveDownloadUrl: data.downloadUrl || data.modelUrl,
           proceduralPreset: draft.proceduralPreset,
+          ...roleFlags,
         });
         setUploadProgress(Math.round(((i + 1) / filesToUpload.length) * 100));
       }
@@ -635,6 +646,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     }
     const links = buildGoogleDriveLinks(fileId);
     const nextIndex = draftFiles.length + 1;
+    const roleFlags = applyProductFileUsage(uploadFileRole);
     const newAsset: ProductFileAsset = {
       id: `drvlink_${Date.now().toString(36)}`,
       label: `Version ${nextIndex} (Drive)`,
@@ -646,6 +658,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
       driveShareUrl: links.shareUrl,
       driveDownloadUrl: links.directDownloadUrl,
       proceduralPreset: draft.proceduralPreset,
+      ...roleFlags,
     };
 
     setDraft((prev) => {
@@ -1551,6 +1564,76 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                     onChange={(e) => handleUploadModelsToServer(e.target.files)}
                   />
 
+                  {/* File Role Selector for Newly Uploaded / Added Files */}
+                  <div
+                    data-testid="crm-upload-file-role-selector"
+                    className="rounded-[10px] bg-[#0e0d12] border border-white/10 p-3 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#c9c6d4]">
+                        Use New Uploaded / Added Files For
+                      </span>
+                      <span className="text-[10px] font-mono text-[#8e8b9b]">
+                        Can also be changed per file below
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'both' as ProductFileUsage,
+                            label: 'Preview + Download',
+                            hint: 'Visible in viewer & delivered after payment',
+                            icon: Layers,
+                          },
+                          {
+                            id: 'preview-only' as ProductFileUsage,
+                            label: 'Preview Only',
+                            hint: '3D showcase only (hidden after payment)',
+                            icon: Eye,
+                          },
+                          {
+                            id: 'download-only' as ProductFileUsage,
+                            label: 'Download Only',
+                            hint: 'Hidden before payment (e.g. .STL / .ZIP)',
+                            icon: Download,
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const Icon = opt.icon;
+                        const isSelected = uploadFileRole === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              soundFX.playSelect();
+                              setUploadFileRole(opt.id);
+                            }}
+                            aria-pressed={isSelected}
+                            className={`text-left rounded-[8px] border px-3 py-2 transition-colors cursor-pointer ${
+                              isSelected
+                                ? opt.id === 'preview-only'
+                                  ? 'bg-[#22d3ee]/14 border-[#22d3ee]/70 text-[#e0fbff]'
+                                  : opt.id === 'download-only'
+                                    ? 'bg-emerald-500/14 border-emerald-400/70 text-emerald-100'
+                                    : 'bg-[#fe1e34]/14 border-[#fe1e34]/70 text-white'
+                                : 'bg-[#14131a] border-white/10 hover:border-white/25 text-[#c7c4d4]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 text-xs font-semibold">
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{opt.label}</span>
+                            </div>
+                            <p className="text-[10px] text-[#9b98a6] mt-0.5 leading-snug">
+                              {opt.hint}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {/* Dual Multi-File Upload Actions */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
@@ -1611,32 +1694,66 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                   </div>
 
                   {/* Attached Multi-File Versions Manager */}
-                  {draftFiles.length > 0 && (
+                  {draftFiles.length > 0 && (() => {
+                    const previewCount = draftFiles.filter(isFilePreviewEnabled).length;
+                    const downloadCount = draftFiles.filter(isFileDownloadEnabled).length;
+                    return (
                     <div
                       data-testid="crm-multi-files-list"
                       className="space-y-2 pt-2 border-t border-white/10"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-[#c9c6d4]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#c9c6d4]">
                         <span className="inline-flex items-center gap-1.5">
                           <Layers className="w-3.5 h-3.5 text-[#22d3ee]" />
                           <span>Attached 3D Files &amp; Versions ({draftFiles.length})</span>
                         </span>
-                        {draftFiles.length > 1 && (
-                          <span className="text-[#22d3ee]">
-                            Client popup + inspector tabs active
+                        <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                          <span className={previewCount > 0 ? 'text-[#22d3ee]' : 'text-amber-300'}>
+                            {previewCount} preview
                           </span>
-                        )}
+                          <span aria-hidden="true" className="text-white/25">·</span>
+                          <span className={downloadCount > 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                            {downloadCount} download
+                          </span>
+                          {previewCount > 1 && (
+                            <>
+                              <span aria-hidden="true" className="text-white/25">·</span>
+                              <span className="text-[#9b98a6]">
+                                Preview popup + tabs active
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </div>
+
+                      {previewCount === 0 && (
+                        <div className="flex items-center gap-2 rounded-[8px] bg-amber-500/10 border border-amber-400/35 px-2.5 py-1.5 text-[11px] text-amber-200">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>
+                            No file is enabled for Interactive Preview. Visitors will see the fallback studio mesh until you mark a file as Preview Only or Both.
+                          </span>
+                        </div>
+                      )}
+
+                      {downloadCount === 0 && (
+                        <div className="flex items-center gap-2 rounded-[8px] bg-amber-500/10 border border-amber-400/35 px-2.5 py-1.5 text-[11px] text-amber-200">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>
+                            No file is enabled for Post-Payment Download. Buyers will not receive any downloadable files after paying until you mark a file as Download Only or Both.
+                          </span>
+                        </div>
+                      )}
 
                       <div className="space-y-2">
                         {draftFiles.map((file, idx) => {
                           const isBrokenLocal =
                             Boolean(file.modelUrl?.startsWith('/api/products/local-model/')) &&
                             missingLocalUrls[file.modelUrl];
+                          const fileUsage = getProductFileUsage(file);
                           return (
                           <div
                             key={file.id}
-                            className={`rounded-[10px] bg-[#0c0c10] border p-3 space-y-2 ${
+                            className={`rounded-[10px] bg-[#0c0c10] border p-3 space-y-2.5 ${
                               isBrokenLocal ? 'border-amber-400/55' : 'border-white/10'
                             }`}
                           >
@@ -1649,9 +1766,24 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               </div>
                             )}
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 text-[11px] font-mono">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                                 <span className="px-1.5 py-0.5 rounded-[5px] bg-[#fe1e34]/20 text-[#ff8a96]">
                                   {idx === 0 ? 'PRIMARY' : `V${idx + 1}`}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
+                                    fileUsage === 'preview-only'
+                                      ? 'bg-[#22d3ee]/16 text-[#6ce6ff]'
+                                      : fileUsage === 'download-only'
+                                        ? 'bg-emerald-500/16 text-emerald-300'
+                                        : 'bg-white/10 text-[#e4e2ec]'
+                                  }`}
+                                >
+                                  {fileUsage === 'preview-only'
+                                    ? 'PREVIEW ONLY'
+                                    : fileUsage === 'download-only'
+                                      ? 'DOWNLOAD ONLY'
+                                      : 'PREVIEW + DOWNLOAD'}
                                 </span>
                                 <span className="uppercase text-[#22d3ee]">.{file.format}</span>
                                 {file.fileSizeBytes > 0 && (
@@ -1682,7 +1814,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handlePromoteFilePrimary(file.id)}
-                                    title="Set as default preview version"
+                                    title="Move to top of list"
                                     className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.1] text-[10px] font-mono text-[#d4d2dc] cursor-pointer"
                                   >
                                     <ArrowUp className="w-3 h-3" />
@@ -1718,6 +1850,57 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                                   </button>
                                 )}
                               </div>
+                            </div>
+
+                            {/* Per-File Visibility / Role Toggle */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-mono text-[#8e8b9b] mr-1">
+                                Visibility:
+                              </span>
+                              {(
+                                [
+                                  { id: 'both' as ProductFileUsage, label: 'Both', icon: Layers },
+                                  {
+                                    id: 'preview-only' as ProductFileUsage,
+                                    label: 'Preview Only',
+                                    icon: Eye,
+                                  },
+                                  {
+                                    id: 'download-only' as ProductFileUsage,
+                                    label: 'Download Only',
+                                    icon: Download,
+                                  },
+                                ] as const
+                              ).map((role) => {
+                                const Icon = role.icon;
+                                const active = fileUsage === role.id;
+                                return (
+                                  <button
+                                    key={role.id}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                      soundFX.playSelect();
+                                      handleUpdateFileItem(
+                                        file.id,
+                                        applyProductFileUsage(role.id)
+                                      );
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border text-[10px] font-mono transition-colors cursor-pointer ${
+                                      active
+                                        ? role.id === 'preview-only'
+                                          ? 'bg-[#22d3ee]/18 border-[#22d3ee]/70 text-[#e0fbff]'
+                                          : role.id === 'download-only'
+                                            ? 'bg-emerald-500/18 border-emerald-400/70 text-emerald-200'
+                                            : 'bg-[#fe1e34]/18 border-[#fe1e34]/70 text-white'
+                                        : 'bg-[#14141a] border-white/10 hover:border-white/25 text-[#9b98a6]'
+                                    }`}
+                                  >
+                                    <Icon className="w-3 h-3 shrink-0" />
+                                    <span>{role.label}</span>
+                                  </button>
+                                );
+                              })}
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1765,7 +1948,8 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                         })}
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Primary Format & Fallback Showcase Selector */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/8">

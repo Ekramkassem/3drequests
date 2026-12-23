@@ -165,6 +165,8 @@ function parseFirestoreFiles(
       driveShareUrl: String(rec.driveShareUrl || ''),
       driveDownloadUrl: String(rec.driveDownloadUrl || ''),
       proceduralPreset,
+      allowPreview: rec.allowPreview !== false,
+      allowDownload: rec.allowDownload !== false,
     });
   });
   return parsed.length > 0 ? parsed : undefined;

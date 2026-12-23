@@ -6,6 +6,7 @@ import type {
   ProductCountryStat,
   ProductDownloadRecord,
   ProductFileAsset,
+  ProductFileUsage,
   ProductOrderReceipt,
   ProductPricingBreakdown,
   ProductTaxMode,
@@ -249,12 +250,59 @@ export function resolveProductFiles(product: StudioProduct3D): ProductFileAsset[
   ];
 }
 
+export function isFilePreviewEnabled(
+  file: Pick<ProductFileAsset, 'allowPreview'>
+): boolean {
+  return file.allowPreview !== false;
+}
+
+export function isFileDownloadEnabled(
+  file: Pick<ProductFileAsset, 'allowDownload'>
+): boolean {
+  return file.allowDownload !== false;
+}
+
+export function getProductFileUsage(
+  file: Pick<ProductFileAsset, 'allowPreview' | 'allowDownload'>
+): ProductFileUsage {
+  const preview = isFilePreviewEnabled(file);
+  const download = isFileDownloadEnabled(file);
+  if (preview && !download) return 'preview-only';
+  if (!preview && download) return 'download-only';
+  return 'both';
+}
+
+export function applyProductFileUsage(usage: ProductFileUsage): {
+  allowPreview: boolean;
+  allowDownload: boolean;
+} {
+  if (usage === 'preview-only') {
+    return { allowPreview: true, allowDownload: false };
+  }
+  if (usage === 'download-only') {
+    return { allowPreview: false, allowDownload: true };
+  }
+  return { allowPreview: true, allowDownload: true };
+}
+
+export function resolvePreviewFiles(product: StudioProduct3D): ProductFileAsset[] {
+  return resolveProductFiles(product).filter(isFilePreviewEnabled);
+}
+
+export function resolveDownloadFiles(product: StudioProduct3D): ProductFileAsset[] {
+  return resolveProductFiles(product).filter(isFileDownloadEnabled);
+}
+
 export function resolveModelPreviewUrl(product: StudioProduct3D): string | null {
-  const files = resolveProductFiles(product);
-  const primary = files[0];
+  const hasExplicitFiles = Array.isArray(product.files) && product.files.length > 0;
+  const previewFiles = resolvePreviewFiles(product);
+  const primary = previewFiles[0];
   if (primary) {
     const resolved = resolveFileAssetPreviewUrl(primary);
     if (resolved) return resolved;
+  }
+  if (hasExplicitFiles) {
+    return null;
   }
   if (product.modelUrl && product.modelUrl.trim().length > 0) {
     return product.modelUrl.trim();
@@ -269,11 +317,15 @@ export function resolveProductDownloadLinks(product: StudioProduct3D): {
   directUrl: string | null;
   driveUrl: string | null;
 } {
-  const files = resolveProductFiles(product);
-  const primary = files[0];
+  const hasExplicitFiles = Array.isArray(product.files) && product.files.length > 0;
+  const downloadFiles = resolveDownloadFiles(product);
+  const primary = downloadFiles[0];
   if (primary) {
     const resolved = resolveFileAssetDownloadLinks(primary);
     if (resolved.directUrl || resolved.driveUrl) return resolved;
+  }
+  if (hasExplicitFiles) {
+    return { directUrl: null, driveUrl: null };
   }
 
   const driveId =
@@ -334,6 +386,8 @@ export function sanitizeProductFileAsset(
       ''
     ).slice(0, 1000),
     proceduralPreset: preset,
+    allowPreview: raw.allowPreview !== false,
+    allowDownload: raw.allowDownload !== false,
   };
 }
 

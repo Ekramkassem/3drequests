@@ -27,6 +27,7 @@ import {
   deriveVersionLabelFromFileName,
   detect3DModelFormat,
   sanitizeProductForFirestore,
+  sanitizeProductViewerSettings,
   slugifyProductSlug,
   STARTER_DEMO_PRODUCTS,
 } from './productDeliveryMath.ts';
@@ -212,6 +213,9 @@ export function mapFirestoreDocToProduct(
     driveDownloadUrl: String(raw.driveDownloadUrl || ''),
     ...(files ? { files } : {}),
     proceduralPreset,
+    ...(raw.viewerSettings && typeof raw.viewerSettings === 'object'
+      ? { viewerSettings: sanitizeProductViewerSettings(raw.viewerSettings) }
+      : {}),
     isPublished: raw.isPublished !== false,
     isStarterDemo: false,
     createdAtMs: timestampToMs(raw.createdAt),

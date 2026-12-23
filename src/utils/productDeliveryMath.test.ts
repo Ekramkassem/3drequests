@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aggregateProductAnalytics,
+  applyLightingPresetToSettings,
   applyProductFileUsage,
   buildGoogleDriveLinks,
   calculateProductPricing,
+  DEFAULT_PRODUCT_VIEWER_SETTINGS,
   detect3DModelFormat,
   extractGoogleDriveFileId,
   getProductFileUsage,
@@ -16,6 +18,7 @@ import {
   resolveProductDownloadLinks,
   resolveProductFiles,
   sanitizeProductForFirestore,
+  sanitizeProductViewerSettings,
   slugifyProductSlug,
   STARTER_DEMO_PRODUCTS,
 } from './productDeliveryMath';
@@ -358,4 +361,72 @@ test('aggregateProductAnalytics deduplicates visitors, ranks countries, and join
     'valkyrie-mk4-helmet.glb',
     'valkyrie-mk4-print-ready.3mf',
   ]);
+});
+
+test('viewerSettings clamps lighting/exposure values, validates hex colors, and persists in Firestore payload', () => {
+  const defaults = sanitizeProductViewerSettings(undefined);
+  assert.deepEqual(defaults, DEFAULT_PRODUCT_VIEWER_SETTINGS);
+
+  const clamped = sanitizeProductViewerSettings({
+    lightingPreset: 'unknown-preset',
+    exposure: 99,
+    keyIntensity: -5,
+    keyLightAzimuth: 500,
+    keyLightElevation: -20,
+    ambientIntensity: 10,
+    rimIntensity: 1.456,
+    envIntensity: -1,
+    modelColor: 'not-a-hex',
+    backgroundColor: '#1A2B3C',
+    roughness: 0.001,
+    metalness: 5,
+    modelRotationX: -240,
+    modelRotationY: 95.6,
+    modelRotationZ: 300,
+  });
+  assert.equal(clamped.lightingPreset, 'studio');
+  assert.equal(clamped.exposure, 2.0);
+  assert.equal(clamped.keyIntensity, 0);
+  assert.equal(clamped.keyLightAzimuth, 360);
+  assert.equal(clamped.keyLightElevation, 5);
+  assert.equal(clamped.ambientIntensity, 2.5);
+  assert.equal(clamped.rimIntensity, 1.46);
+  assert.equal(clamped.envIntensity, 0);
+  assert.equal(clamped.modelColor, '');
+  assert.equal(clamped.backgroundColor, '#1a2b3c');
+  assert.equal(clamped.roughness, 0.05);
+  assert.equal(clamped.metalness, 1.0);
+  assert.equal(clamped.modelRotationX, -180);
+  assert.equal(clamped.modelRotationY, 96);
+  assert.equal(clamped.modelRotationZ, 180);
+
+  const dramatic = applyLightingPresetToSettings('dramatic', {
+    keyLightAzimuth: 135,
+    keyLightElevation: 30,
+    modelColor: '#AABBCC',
+    roughness: 0.65,
+    metalness: 0.1,
+    modelRotationX: -90,
+    modelRotationY: 180,
+    modelRotationZ: 15,
+  });
+  assert.equal(dramatic.lightingPreset, 'dramatic');
+  assert.equal(dramatic.keyLightAzimuth, 135);
+  assert.equal(dramatic.keyLightElevation, 30);
+  assert.equal(dramatic.modelColor, '#aabbcc');
+  assert.equal(dramatic.roughness, 0.65);
+  assert.equal(dramatic.metalness, 0.1);
+  assert.equal(dramatic.backgroundColor, '');
+  assert.equal(dramatic.modelRotationX, -90);
+  assert.equal(dramatic.modelRotationY, 180);
+  assert.equal(dramatic.modelRotationZ, 15);
+
+  const sanitizedProduct = sanitizeProductForFirestore(
+    {
+      ...STARTER_DEMO_PRODUCTS[0],
+      viewerSettings: dramatic,
+    },
+    'admin-uid'
+  );
+  assert.deepEqual(sanitizedProduct.viewerSettings, dramatic);
 });

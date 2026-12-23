@@ -18,35 +18,43 @@ import {
   ImagePlus,
   Layers,
   Link2,
+  Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Save,
   Search,
   Settings2,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import type {
+  LightingPresetId,
   ModelFormat3D,
   ProceduralModelPreset,
   ProductDownloadRecord,
   ProductFileAsset,
   ProductFileUsage,
   ProductOrderReceipt,
+  ProductViewerSettings,
   ProductViewRecord,
   StudioProduct3D,
 } from '../../types.ts';
 import {
   aggregateProductAnalytics,
+  applyLightingPresetToSettings,
   applyProductFileUsage,
   buildGoogleDriveLinks,
   buildProductShareUrl,
   calculateProductPricing,
+  DEFAULT_PRODUCT_VIEWER_SETTINGS,
   deriveVersionLabelFromFileName,
   detect3DModelFormat,
   extractGoogleDriveFileId,
@@ -55,11 +63,18 @@ import {
   isFileDownloadEnabled,
   isFilePreviewEnabled,
   isValidProductSlug,
+  LIGHTING_PRESET_CONFIGS,
   PRODUCT_LIMITS,
+  resolveFileAssetPreviewUrl,
+  resolvePreviewFiles,
   resolveProductFiles,
+  sanitizeProductViewerSettings,
   slugifyProductSlug,
   STARTER_DEMO_PRODUCTS,
+  VALID_LIGHTING_PRESETS,
+  VIEWER_LIMITS,
 } from '../../utils/productDeliveryMath.ts';
+import { Interactive3DModelViewer } from '../product/Interactive3DModelViewer.tsx';
 import {
   deleteStudioProduct,
   saveStudioProduct,
@@ -88,6 +103,27 @@ interface CrmProductsPanelProps {
   onToast: (type: 'success' | 'error', text: string) => void;
 }
 
+const ADMIN_MODEL_COLOR_SWATCHES = [
+  { id: 'original', label: 'Original', hex: '' },
+  { id: 'obsidian', label: 'Obsidian', hex: '#1e222b' },
+  { id: 'slate', label: 'Slate Clay', hex: '#5f6775' },
+  { id: 'ivory', label: 'Ivory Clay', hex: '#c9c2b6' },
+  { id: 'titanium', label: 'Titanium', hex: '#9ea7b5' },
+  { id: 'crimson', label: 'Crimson', hex: '#c92032' },
+  { id: 'gold', label: 'Gold', hex: '#c79a40' },
+  { id: 'cobalt', label: 'Cobalt', hex: '#2859c7' },
+  { id: 'emerald', label: 'Emerald', hex: '#13966b' },
+] as const;
+
+const ADMIN_BG_SWATCHES = [
+  { id: 'preset', label: 'Preset', hex: '' },
+  { id: 'void', label: 'Obsidian', hex: '#07080b' },
+  { id: 'studio', label: 'Charcoal', hex: '#0c0d10' },
+  { id: 'warm', label: 'Espresso', hex: '#151210' },
+  { id: 'slate', label: 'Graphite', hex: '#1e222a' },
+  { id: 'mid', label: 'Mid Grey', hex: '#373c46' },
+] as const;
+
 function createBlankProduct(): StudioProduct3D {
   return {
     id: '',
@@ -110,6 +146,7 @@ function createBlankProduct(): StudioProduct3D {
     driveDownloadUrl: '',
     files: [],
     proceduralPreset: 'mecha-helm',
+    viewerSettings: { ...DEFAULT_PRODUCT_VIEWER_SETTINGS },
     isPublished: true,
     isStarterDemo: false,
   };
@@ -213,6 +250,8 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
   const [uploadStage, setUploadStage] = useState<string>('');
   const [driveLinkInput, setDriveLinkInput] = useState<string>('');
   const [uploadFileRole, setUploadFileRole] = useState<ProductFileUsage>('both');
+  const [showLiveStagePreview, setShowLiveStagePreview] = useState<boolean>(true);
+  const [previewVersionId, setPreviewVersionId] = useState<string>('');
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [missingLocalUrls, setMissingLocalUrls] = useState<Record<string, boolean>>({});
 
@@ -376,6 +415,66 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
   }, [draft?.slug, draft?.name]);
 
   const draftFiles = useMemo(() => (draft ? getDraftFilesList(draft) : []), [draft]);
+
+  const draftPreviewFiles = useMemo(
+    () => (draft ? resolvePreviewFiles({ ...draft, files: draftFiles.length > 0 ? draftFiles : undefined }) : []),
+    [draft, draftFiles]
+  );
+
+  const activeDraftPreviewFile = useMemo(() => {
+    if (!draftPreviewFiles.length) return null;
+    return draftPreviewFiles.find((f) => f.id === previewVersionId) || draftPreviewFiles[0];
+  }, [draftPreviewFiles, previewVersionId]);
+
+  const draftPreviewUrl = useMemo(
+    () => (activeDraftPreviewFile ? resolveFileAssetPreviewUrl(activeDraftPreviewFile) : null),
+    [activeDraftPreviewFile]
+  );
+
+  const draftPreviewFallbackUrl = useMemo(() => {
+    if (activeDraftPreviewFile?.driveFileId) {
+      return buildGoogleDriveLinks(activeDraftPreviewFile.driveFileId).previewProxyUrl;
+    }
+    if (activeDraftPreviewFile?.modelUrl?.startsWith('https://res.cloudinary.com/')) {
+      return `/api/products/cloud-raw?src=${encodeURIComponent(activeDraftPreviewFile.modelUrl)}`;
+    }
+    return null;
+  }, [activeDraftPreviewFile]);
+
+  const draftViewerSettings = useMemo<ProductViewerSettings>(
+    () => sanitizeProductViewerSettings(draft?.viewerSettings),
+    [draft?.viewerSettings]
+  );
+
+  const updateViewerSettings = (patch: Partial<ProductViewerSettings>) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const current = sanitizeProductViewerSettings(prev.viewerSettings);
+      return {
+        ...prev,
+        viewerSettings: sanitizeProductViewerSettings({ ...current, ...patch }),
+      };
+    });
+  };
+
+  const applyViewerPreset = (presetId: LightingPresetId) => {
+    soundFX.playSelect();
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const current = sanitizeProductViewerSettings(prev.viewerSettings);
+      return {
+        ...prev,
+        viewerSettings: applyLightingPresetToSettings(presetId, current),
+      };
+    });
+  };
+
+  const resetViewerSettings = () => {
+    soundFX.playSelect();
+    setDraft((prev) =>
+      prev ? { ...prev, viewerSettings: { ...DEFAULT_PRODUCT_VIEWER_SETTINGS } } : prev
+    );
+  };
 
   useEffect(() => {
     const localUrls = Array.from(
@@ -2036,7 +2135,537 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                   </div>
                 </div>
 
-                {/* 5. Visibility, Save & Delete Controls */}
+                {/* 5. Admin-Only 3D Stage Appearance (Exposure, Lighting, Color & Finish) */}
+                <div
+                  data-testid="crm-viewer-appearance-panel"
+                  className="rounded-[12px] bg-[#151419] border border-[#2a2832] p-4 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-[#fcfcfc] flex items-center gap-1.5">
+                        <Sun className="w-4 h-4 text-[#fe1e34]" />
+                        <span>3D Stage Appearance (Admin Only)</span>
+                      </div>
+                      <p className="text-[11px] text-[#9b98a6] mt-0.5">
+                        Dial in exposure, lighting, reflections, background, color, and finish. Saved settings apply to every visitor automatically (visitors cannot alter them).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={resetViewerSettings}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.09] border border-white/12 text-[11px] font-mono text-[#c9c7d1] hover:text-white transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowLiveStagePreview((v) => !v)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[7px] bg-[#1d1c24] hover:bg-[#292733] border border-[#353340] text-[11px] font-mono text-[#fcfcfc] transition-colors cursor-pointer"
+                      >
+                        {showLiveStagePreview ? (
+                          <>
+                            <EyeOff className="w-3 h-3 text-[#9b98a6]" />
+                            <span>Hide Preview</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3 text-[#22d3ee]" />
+                            <span>Show Preview</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    className={
+                      showLiveStagePreview
+                        ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-4 items-start'
+                        : 'space-y-4'
+                    }
+                  >
+                    {showLiveStagePreview && (
+                      <div className="rounded-[12px] overflow-hidden border border-white/12 h-[380px] sm:h-[440px]">
+                        <Interactive3DModelViewer
+                          modelUrl={draftPreviewUrl}
+                          fallbackDriveProxyUrl={draftPreviewFallbackUrl}
+                          modelFormat={activeDraftPreviewFile?.format || draft.modelFormat}
+                          proceduralPreset={
+                            activeDraftPreviewFile?.proceduralPreset || draft.proceduralPreset
+                          }
+                          productName={draft.name || 'Draft 3D Model'}
+                          activeFileLabel={activeDraftPreviewFile?.label || draft.name || 'Preview'}
+                          versions={draftPreviewFiles}
+                          activeVersionId={activeDraftPreviewFile?.id}
+                          viewerSettings={draftViewerSettings}
+                          onSelectVersion={(id) => setPreviewVersionId(id)}
+                          className="h-full min-h-[380px]"
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-4 rounded-[10px] bg-[#0e0d12] border border-white/10 p-3.5">
+                      {/* Lighting Presets */}
+                      <div className="space-y-1.5">
+                        <span className="block text-[10px] font-mono uppercase tracking-[0.14em] text-[#9b98a6]">
+                          Lighting Preset
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {VALID_LIGHTING_PRESETS.map((presetId) => {
+                            const active = draftViewerSettings.lightingPreset === presetId;
+                            return (
+                              <button
+                                key={presetId}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => applyViewerPreset(presetId)}
+                                className={`px-2.5 py-1.5 rounded-[7px] text-[11px] font-medium border transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#fe1e34]/18 border-[#fe1e34] text-white'
+                                    : 'bg-[#16151c] border-white/10 hover:border-white/25 text-[#c7c4d4]'
+                                }`}
+                              >
+                                {LIGHTING_PRESET_CONFIGS[presetId].label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Exposure & Light Intensity Sliders */}
+                      <div className="space-y-2.5 pt-2 border-t border-white/8">
+                        {(
+                          [
+                            {
+                              id: 'crm-viewer-exposure',
+                              label: 'Exposure',
+                              key: 'exposure' as const,
+                              min: VIEWER_LIMITS.EXPOSURE_MIN,
+                              max: VIEWER_LIMITS.EXPOSURE_MAX,
+                              step: 0.02,
+                              unit: '',
+                              decimals: 2,
+                            },
+                            {
+                              id: 'crm-viewer-key',
+                              label: 'Key Light',
+                              key: 'keyIntensity' as const,
+                              min: VIEWER_LIMITS.KEY_MIN,
+                              max: VIEWER_LIMITS.KEY_MAX,
+                              step: 0.05,
+                              unit: '',
+                              decimals: 2,
+                            },
+                            {
+                              id: 'crm-viewer-light-angle',
+                              label: 'Light Angle',
+                              key: 'keyLightAzimuth' as const,
+                              min: VIEWER_LIMITS.AZIMUTH_MIN,
+                              max: VIEWER_LIMITS.AZIMUTH_MAX,
+                              step: 1,
+                              unit: '°',
+                              decimals: 0,
+                            },
+                            {
+                              id: 'crm-viewer-light-height',
+                              label: 'Light Height',
+                              key: 'keyLightElevation' as const,
+                              min: VIEWER_LIMITS.ELEVATION_MIN,
+                              max: VIEWER_LIMITS.ELEVATION_MAX,
+                              step: 1,
+                              unit: '°',
+                              decimals: 0,
+                            },
+                            {
+                              id: 'crm-viewer-ambient',
+                              label: 'Ambient Fill',
+                              key: 'ambientIntensity' as const,
+                              min: VIEWER_LIMITS.AMBIENT_MIN,
+                              max: VIEWER_LIMITS.AMBIENT_MAX,
+                              step: 0.05,
+                              unit: '',
+                              decimals: 2,
+                            },
+                            {
+                              id: 'crm-viewer-rim',
+                              label: 'Rim Light',
+                              key: 'rimIntensity' as const,
+                              min: VIEWER_LIMITS.RIM_MIN,
+                              max: VIEWER_LIMITS.RIM_MAX,
+                              step: 0.05,
+                              unit: '',
+                              decimals: 2,
+                            },
+                            {
+                              id: 'crm-viewer-env',
+                              label: 'Reflections (Env)',
+                              key: 'envIntensity' as const,
+                              min: VIEWER_LIMITS.ENV_MIN,
+                              max: VIEWER_LIMITS.ENV_MAX,
+                              step: 0.05,
+                              unit: '',
+                              decimals: 2,
+                            },
+                          ] as const
+                        ).map((ctrl) => {
+                          const rawVal =
+                            draftViewerSettings[ctrl.key] ??
+                            (ctrl.key === 'keyLightAzimuth'
+                              ? 47
+                              : ctrl.key === 'keyLightElevation'
+                                ? 45
+                                : 0);
+                          return (
+                            <div key={ctrl.key} className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <label htmlFor={ctrl.id} className="text-[#c9c6d4]">
+                                  {ctrl.label}
+                                </label>
+                                <span className="font-mono tabular-nums text-[#22d3ee]">
+                                  {rawVal.toFixed(ctrl.decimals)}
+                                  {ctrl.unit}
+                                </span>
+                              </div>
+                              <input
+                                id={ctrl.id}
+                                type="range"
+                                min={ctrl.min}
+                                max={ctrl.max}
+                                step={ctrl.step}
+                                value={rawVal}
+                                onChange={(e) =>
+                                  updateViewerSettings({ [ctrl.key]: Number(e.target.value) })
+                                }
+                                className="w-full h-1.5 rounded-full accent-[#fe1e34] bg-[#22212a] cursor-pointer"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Default Model Orientation / Rotation */}
+                      <div className="space-y-2.5 pt-2 border-t border-white/8">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.14em] text-[#9b98a6]">
+                            <RotateCw className="w-3 h-3 text-[#fe1e34]" />
+                            <span>Default Rotation</span>
+                          </span>
+                          {(draftViewerSettings.modelRotationX ||
+                            draftViewerSettings.modelRotationY ||
+                            draftViewerSettings.modelRotationZ) ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateViewerSettings({
+                                  modelRotationX: 0,
+                                  modelRotationY: 0,
+                                  modelRotationZ: 0,
+                                })
+                              }
+                              className="text-[10px] font-mono text-[#9b98a6] hover:text-white underline cursor-pointer"
+                            >
+                              Reset 0°
+                            </button>
+                          ) : null}
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5">
+                          <button
+                            type="button"
+                            title="Stand Z-up models upright (X -90°)"
+                            onClick={() => {
+                              soundFX.playSelect();
+                              updateViewerSettings({ modelRotationX: -90 });
+                            }}
+                            className={`px-1.5 py-1.5 rounded-[7px] text-[10px] font-mono border transition-colors cursor-pointer ${
+                              (draftViewerSettings.modelRotationX ?? 0) === -90
+                                ? 'bg-[#fe1e34]/18 border-[#fe1e34] text-white'
+                                : 'bg-[#16151c] border-white/10 hover:border-white/25 text-[#c7c4d4]'
+                            }`}
+                          >
+                            X −90°
+                          </button>
+                          <button
+                            type="button"
+                            title="Rotate horizontally +90°"
+                            onClick={() => {
+                              soundFX.playSelect();
+                              const cur = draftViewerSettings.modelRotationY ?? 0;
+                              const raw = ((((cur + 90) + 180) % 360) + 360) % 360 - 180;
+                              updateViewerSettings({ modelRotationY: raw === -180 ? 180 : raw });
+                            }}
+                            className="px-1.5 py-1.5 rounded-[7px] text-[10px] font-mono bg-[#16151c] border border-white/10 hover:border-white/25 text-[#c7c4d4] transition-colors cursor-pointer"
+                          >
+                            Y +90°
+                          </button>
+                          <button
+                            type="button"
+                            title="Flip front / back 180°"
+                            onClick={() => {
+                              soundFX.playSelect();
+                              const cur = draftViewerSettings.modelRotationY ?? 0;
+                              const next = cur > 0 ? cur - 180 : cur + 180;
+                              updateViewerSettings({ modelRotationY: next });
+                            }}
+                            className="px-1.5 py-1.5 rounded-[7px] text-[10px] font-mono bg-[#16151c] border border-white/10 hover:border-white/25 text-[#c7c4d4] transition-colors cursor-pointer"
+                          >
+                            Flip 180°
+                          </button>
+                          <button
+                            type="button"
+                            title="Reset rotation to 0°"
+                            onClick={() => {
+                              soundFX.playSelect();
+                              updateViewerSettings({
+                                modelRotationX: 0,
+                                modelRotationY: 0,
+                                modelRotationZ: 0,
+                              });
+                            }}
+                            className="px-1.5 py-1.5 rounded-[7px] text-[10px] font-mono bg-[#16151c] border border-white/10 hover:border-white/25 text-[#c7c4d4] transition-colors cursor-pointer"
+                          >
+                            0°
+                          </button>
+                        </div>
+
+                        {(
+                          [
+                            {
+                              id: 'crm-viewer-rot-x',
+                              label: 'Rotate X (Tilt / Upright)',
+                              key: 'modelRotationX' as const,
+                            },
+                            {
+                              id: 'crm-viewer-rot-y',
+                              label: 'Rotate Y (Turn / Face Front)',
+                              key: 'modelRotationY' as const,
+                            },
+                            {
+                              id: 'crm-viewer-rot-z',
+                              label: 'Rotate Z (Roll / Level)',
+                              key: 'modelRotationZ' as const,
+                            },
+                          ] as const
+                        ).map((axis) => {
+                          const val = draftViewerSettings[axis.key] ?? 0;
+                          return (
+                            <div key={axis.key} className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <label htmlFor={axis.id} className="text-[#c9c6d4]">
+                                  {axis.label}
+                                </label>
+                                <span className="font-mono tabular-nums text-[#22d3ee]">
+                                  {val}°
+                                </span>
+                              </div>
+                              <input
+                                id={axis.id}
+                                type="range"
+                                min={VIEWER_LIMITS.ROTATION_MIN}
+                                max={VIEWER_LIMITS.ROTATION_MAX}
+                                step={1}
+                                value={val}
+                                onChange={(e) =>
+                                  updateViewerSettings({ [axis.key]: Number(e.target.value) })
+                                }
+                                className="w-full h-1.5 rounded-full accent-[#fe1e34] bg-[#22212a] cursor-pointer"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Model Color Override */}
+                      <div className="space-y-1.5 pt-2 border-t border-white/8">
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.14em] text-[#9b98a6]">
+                            <Palette className="w-3 h-3 text-[#fe1e34]" />
+                            <span>Model Color</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-[#8e8b9b]">
+                            {draftViewerSettings.modelColor || 'Original'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {ADMIN_MODEL_COLOR_SWATCHES.map((sw) => {
+                            const active = draftViewerSettings.modelColor === sw.hex;
+                            return (
+                              <button
+                                key={sw.id}
+                                type="button"
+                                title={sw.label}
+                                aria-label={`Model color ${sw.label}`}
+                                onClick={() => {
+                                  soundFX.playSelect();
+                                  updateViewerSettings({ modelColor: sw.hex });
+                                }}
+                                className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
+                                  active
+                                    ? 'border-[#fe1e34] scale-110'
+                                    : 'border-white/25 hover:border-white/60'
+                                }`}
+                                style={{
+                                  background: sw.hex
+                                    ? sw.hex
+                                    : 'conic-gradient(#fe1e34, #f59e0b, #22d3ee, #fe1e34)',
+                                }}
+                              />
+                            );
+                          })}
+                          <label
+                            title="Custom model color"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] bg-[#16151c] border border-white/15 text-[10px] font-mono text-[#c9c6d4] cursor-pointer"
+                          >
+                            <input
+                              type="color"
+                              aria-label="Custom model color"
+                              value={draftViewerSettings.modelColor || '#8a8f99'}
+                              onChange={(e) => updateViewerSettings({ modelColor: e.target.value })}
+                              className="w-4 h-4 rounded border-0 bg-transparent cursor-pointer"
+                            />
+                            <span>Pick</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Surface Finish: Roughness & Metalness */}
+                      <div className="space-y-2.5 pt-2 border-t border-white/8">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <label htmlFor="crm-viewer-roughness" className="text-[#c9c6d4]">
+                              Roughness
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-[#22d3ee]">
+                                {draftViewerSettings.roughness === null
+                                  ? 'Orig'
+                                  : draftViewerSettings.roughness.toFixed(2)}
+                              </span>
+                              {draftViewerSettings.roughness !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateViewerSettings({ roughness: null })}
+                                  className="text-[10px] font-mono text-[#9b98a6] hover:text-white underline cursor-pointer"
+                                >
+                                  Orig
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <input
+                            id="crm-viewer-roughness"
+                            type="range"
+                            min={VIEWER_LIMITS.ROUGHNESS_MIN}
+                            max={VIEWER_LIMITS.ROUGHNESS_MAX}
+                            step={0.05}
+                            value={draftViewerSettings.roughness ?? 0.65}
+                            onChange={(e) =>
+                              updateViewerSettings({ roughness: Number(e.target.value) })
+                            }
+                            className="w-full h-1.5 rounded-full accent-[#fe1e34] bg-[#22212a] cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <label htmlFor="crm-viewer-metalness" className="text-[#c9c6d4]">
+                              Metalness
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-[#22d3ee]">
+                                {draftViewerSettings.metalness === null
+                                  ? 'Orig'
+                                  : draftViewerSettings.metalness.toFixed(2)}
+                              </span>
+                              {draftViewerSettings.metalness !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateViewerSettings({ metalness: null })}
+                                  className="text-[10px] font-mono text-[#9b98a6] hover:text-white underline cursor-pointer"
+                                >
+                                  Orig
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <input
+                            id="crm-viewer-metalness"
+                            type="range"
+                            min={VIEWER_LIMITS.METALNESS_MIN}
+                            max={VIEWER_LIMITS.METALNESS_MAX}
+                            step={0.05}
+                            value={draftViewerSettings.metalness ?? 0.1}
+                            onChange={(e) =>
+                              updateViewerSettings({ metalness: Number(e.target.value) })
+                            }
+                            className="w-full h-1.5 rounded-full accent-[#fe1e34] bg-[#22212a] cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Stage Background Color */}
+                      <div className="space-y-1.5 pt-2 border-t border-white/8">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#9b98a6]">
+                            Background
+                          </span>
+                          <span className="font-mono text-[10px] text-[#8e8b9b]">
+                            {draftViewerSettings.backgroundColor || 'Preset'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {ADMIN_BG_SWATCHES.map((bg) => {
+                            const active = draftViewerSettings.backgroundColor === bg.hex;
+                            const displayBg =
+                              bg.hex || LIGHTING_PRESET_CONFIGS[draftViewerSettings.lightingPreset].bgHex;
+                            return (
+                              <button
+                                key={bg.id}
+                                type="button"
+                                title={bg.label}
+                                aria-label={`Background ${bg.label}`}
+                                onClick={() => {
+                                  soundFX.playSelect();
+                                  updateViewerSettings({ backgroundColor: bg.hex });
+                                }}
+                                className={`h-6 px-2 rounded-[6px] border text-[10px] font-mono transition-colors cursor-pointer ${
+                                  active
+                                    ? 'border-[#fe1e34] text-white'
+                                    : 'border-white/15 text-[#c7c4d4] hover:border-white/40'
+                                }`}
+                                style={{ backgroundColor: displayBg }}
+                              >
+                                {bg.id === 'preset' ? 'Auto' : ''}
+                              </button>
+                            );
+                          })}
+                          <label
+                            title="Custom background color"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] bg-[#16151c] border border-white/15 text-[10px] font-mono text-[#c9c6d4] cursor-pointer"
+                          >
+                            <input
+                              type="color"
+                              aria-label="Custom background color"
+                              value={
+                                draftViewerSettings.backgroundColor ||
+                                LIGHTING_PRESET_CONFIGS[draftViewerSettings.lightingPreset].bgHex
+                              }
+                              onChange={(e) =>
+                                updateViewerSettings({ backgroundColor: e.target.value })
+                              }
+                              className="w-4 h-4 rounded border-0 bg-transparent cursor-pointer"
+                            />
+                            <span>Pick</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 6. Visibility, Save & Delete Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#242324]">
                   <div className="flex flex-wrap items-center gap-2">
                     <button

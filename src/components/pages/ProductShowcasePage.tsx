@@ -942,6 +942,7 @@ export const ProductShowcasePage: React.FC<ProductShowcasePageProps> = ({
             versions={previewFiles}
             activeVersionId={activeFile?.id}
             paused={showVersionModal}
+            viewerSettings={product.viewerSettings}
             onSelectVersion={handleSelectVersionTab}
             onLoadStateChange={handleViewerLoadStateChange}
           />

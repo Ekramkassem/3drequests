@@ -173,7 +173,8 @@ function StudioAppShell() {
       initialRoute.page !== 'portfolio' &&
       initialRoute.page !== 'black-friday' &&
       initialRoute.page !== 'product' &&
-      initialRoute.page !== 'download'
+      initialRoute.page !== 'download' &&
+      initialRoute.page !== 'crm'
   );
   const [is3dReady, setIs3dReady] = useState<boolean>(false);
   const [portfolioTargetSector, setPortfolioTargetSector] = useState<PortfolioCategory | null>(() =>
@@ -306,8 +307,8 @@ function StudioAppShell() {
           setActiveDownloadToken(next.downloadToken || null);
           setActivePpCapture(Boolean(next.ppCapture));
           setShowSplash(false);
-        } else if (next.page === 'product') {
-          setActivePpCapture(false);
+        } else if (next.page === 'product' || next.page === 'crm') {
+          if (next.page === 'product') setActivePpCapture(false);
           setShowSplash(false);
         } else if (next.page === 'portfolio') {
           setShowSplash(false);
@@ -332,7 +333,8 @@ function StudioAppShell() {
       page === 'portfolio' ||
       page === 'black-friday' ||
       page === 'product' ||
-      page === 'download'
+      page === 'download' ||
+      page === 'crm'
     ) {
       setShowSplash(false);
       setPortfolioTargetSector(null);
@@ -414,7 +416,8 @@ function StudioAppShell() {
         currentPage !== 'portfolio' &&
         currentPage !== 'black-friday' &&
         currentPage !== 'product' &&
-        currentPage !== 'download' && (
+        currentPage !== 'download' &&
+        currentPage !== 'crm' && (
           <StudioSplashScreen
             onComplete={handleSplashComplete}
             is3dReady={is3dReady}

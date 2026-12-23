@@ -1,4 +1,5 @@
 import type {
+  LightingPresetId,
   ModelFormat3D,
   ProceduralModelPreset,
   ProductAnalyticsSummary,
@@ -10,6 +11,7 @@ import type {
   ProductOrderReceipt,
   ProductPricingBreakdown,
   ProductTaxMode,
+  ProductViewerSettings,
   ProductViewRecord,
   StudioProduct3D,
 } from '../types.ts';
@@ -28,6 +30,330 @@ export const PRODUCT_LIMITS = {
   TAX_PERCENT_MAX: 60,
   TAX_FIXED_MAX: 50000,
 } as const;
+
+export const VIEWER_LIMITS = {
+  EXPOSURE_MIN: 0.2,
+  EXPOSURE_MAX: 2.0,
+  KEY_MIN: 0.0,
+  KEY_MAX: 4.0,
+  AZIMUTH_MIN: 0,
+  AZIMUTH_MAX: 360,
+  ELEVATION_MIN: 5,
+  ELEVATION_MAX: 85,
+  AMBIENT_MIN: 0.0,
+  AMBIENT_MAX: 2.5,
+  RIM_MIN: 0.0,
+  RIM_MAX: 4.0,
+  ENV_MIN: 0.0,
+  ENV_MAX: 2.0,
+  ROUGHNESS_MIN: 0.05,
+  ROUGHNESS_MAX: 1.0,
+  METALNESS_MIN: 0.0,
+  METALNESS_MAX: 1.0,
+  ROTATION_MIN: -180,
+  ROTATION_MAX: 180,
+} as const;
+
+export interface LightingPresetConfig {
+  label: string;
+  bgHex: string;
+  keyColor: string;
+  keyIntensity: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  envIntensity: number;
+  exposure: number;
+}
+
+export const LIGHTING_PRESET_CONFIGS: Record<LightingPresetId, LightingPresetConfig> = {
+  studio: {
+    label: 'Studio',
+    bgHex: '#0c0d10',
+    keyColor: '#fff4e6',
+    keyIntensity: 2.1,
+    hemiSky: '#a8c6ff',
+    hemiGround: '#111216',
+    hemiIntensity: 0.42,
+    rimColor: '#56c2ff',
+    rimIntensity: 1.05,
+    envIntensity: 0.45,
+    exposure: 0.9,
+  },
+  warm: {
+    label: 'Warm Gallery',
+    bgHex: '#13100e',
+    keyColor: '#ffd9b3',
+    keyIntensity: 2.25,
+    hemiSky: '#ffe7cc',
+    hemiGround: '#1b120e',
+    hemiIntensity: 0.38,
+    rimColor: '#fe4a55',
+    rimIntensity: 1.0,
+    envIntensity: 0.42,
+    exposure: 0.92,
+  },
+  dramatic: {
+    label: 'Dramatic Rim',
+    bgHex: '#07080b',
+    keyColor: '#e8efff',
+    keyIntensity: 1.95,
+    hemiSky: '#43557a',
+    hemiGround: '#08090c',
+    hemiIntensity: 0.22,
+    rimColor: '#fe1e34',
+    rimIntensity: 1.85,
+    envIntensity: 0.28,
+    exposure: 0.88,
+  },
+  'high-key': {
+    label: 'Bright Clay',
+    bgHex: '#20232a',
+    keyColor: '#ffffff',
+    keyIntensity: 1.9,
+    hemiSky: '#dce6f5',
+    hemiGround: '#30343c',
+    hemiIntensity: 0.65,
+    rimColor: '#b8d4ff',
+    rimIntensity: 0.8,
+    envIntensity: 0.55,
+    exposure: 0.95,
+  },
+};
+
+export const VALID_LIGHTING_PRESETS: LightingPresetId[] = [
+  'studio',
+  'warm',
+  'dramatic',
+  'high-key',
+];
+
+export const DEFAULT_PRODUCT_VIEWER_SETTINGS: ProductViewerSettings = {
+  lightingPreset: 'studio',
+  exposure: LIGHTING_PRESET_CONFIGS.studio.exposure,
+  keyIntensity: LIGHTING_PRESET_CONFIGS.studio.keyIntensity,
+  keyLightAzimuth: 47,
+  keyLightElevation: 45,
+  ambientIntensity: LIGHTING_PRESET_CONFIGS.studio.hemiIntensity,
+  rimIntensity: LIGHTING_PRESET_CONFIGS.studio.rimIntensity,
+  envIntensity: LIGHTING_PRESET_CONFIGS.studio.envIntensity,
+  modelColor: '',
+  backgroundColor: '',
+  roughness: null,
+  metalness: null,
+  modelRotationX: 0,
+  modelRotationY: 0,
+  modelRotationZ: 0,
+};
+
+function clampRounded(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function sanitizeHexColor(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : '';
+}
+
+export function applyLightingPresetToSettings(
+  presetId: LightingPresetId,
+  current?: Partial<ProductViewerSettings>
+): ProductViewerSettings {
+  const validPreset: LightingPresetId = VALID_LIGHTING_PRESETS.includes(presetId)
+    ? presetId
+    : 'studio';
+  const cfg = LIGHTING_PRESET_CONFIGS[validPreset];
+  return {
+    lightingPreset: validPreset,
+    exposure: cfg.exposure,
+    keyIntensity: cfg.keyIntensity,
+    keyLightAzimuth: Math.round(
+      clampRounded(
+        current?.keyLightAzimuth,
+        VIEWER_LIMITS.AZIMUTH_MIN,
+        VIEWER_LIMITS.AZIMUTH_MAX,
+        DEFAULT_PRODUCT_VIEWER_SETTINGS.keyLightAzimuth ?? 47
+      )
+    ),
+    keyLightElevation: Math.round(
+      clampRounded(
+        current?.keyLightElevation,
+        VIEWER_LIMITS.ELEVATION_MIN,
+        VIEWER_LIMITS.ELEVATION_MAX,
+        DEFAULT_PRODUCT_VIEWER_SETTINGS.keyLightElevation ?? 45
+      )
+    ),
+    ambientIntensity: cfg.hemiIntensity,
+    rimIntensity: cfg.rimIntensity,
+    envIntensity: cfg.envIntensity,
+    modelColor: sanitizeHexColor(current?.modelColor),
+    backgroundColor: '',
+    roughness:
+      current?.roughness === null || current?.roughness === undefined
+        ? null
+        : clampRounded(
+            current.roughness,
+            VIEWER_LIMITS.ROUGHNESS_MIN,
+            VIEWER_LIMITS.ROUGHNESS_MAX,
+            0.55
+          ),
+    metalness:
+      current?.metalness === null || current?.metalness === undefined
+        ? null
+        : clampRounded(
+            current.metalness,
+            VIEWER_LIMITS.METALNESS_MIN,
+            VIEWER_LIMITS.METALNESS_MAX,
+            0.15
+          ),
+    modelRotationX: Math.round(
+      clampRounded(
+        current?.modelRotationX,
+        VIEWER_LIMITS.ROTATION_MIN,
+        VIEWER_LIMITS.ROTATION_MAX,
+        0
+      )
+    ),
+    modelRotationY: Math.round(
+      clampRounded(
+        current?.modelRotationY,
+        VIEWER_LIMITS.ROTATION_MIN,
+        VIEWER_LIMITS.ROTATION_MAX,
+        0
+      )
+    ),
+    modelRotationZ: Math.round(
+      clampRounded(
+        current?.modelRotationZ,
+        VIEWER_LIMITS.ROTATION_MIN,
+        VIEWER_LIMITS.ROTATION_MAX,
+        0
+      )
+    ),
+  };
+}
+
+export function sanitizeProductViewerSettings(raw: unknown): ProductViewerSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_PRODUCT_VIEWER_SETTINGS };
+  }
+  const rec = raw as Record<string, unknown>;
+  const rawPreset = String(rec.lightingPreset || 'studio') as LightingPresetId;
+  const lightingPreset: LightingPresetId = VALID_LIGHTING_PRESETS.includes(rawPreset)
+    ? rawPreset
+    : 'studio';
+  const cfg = LIGHTING_PRESET_CONFIGS[lightingPreset];
+
+  const roughness =
+    rec.roughness === null || rec.roughness === undefined || rec.roughness === ''
+      ? null
+      : clampRounded(
+          rec.roughness,
+          VIEWER_LIMITS.ROUGHNESS_MIN,
+          VIEWER_LIMITS.ROUGHNESS_MAX,
+          0.55
+        );
+  const metalness =
+    rec.metalness === null || rec.metalness === undefined || rec.metalness === ''
+      ? null
+      : clampRounded(
+          rec.metalness,
+          VIEWER_LIMITS.METALNESS_MIN,
+          VIEWER_LIMITS.METALNESS_MAX,
+          0.15
+        );
+
+  return {
+    lightingPreset,
+    exposure: clampRounded(
+      rec.exposure,
+      VIEWER_LIMITS.EXPOSURE_MIN,
+      VIEWER_LIMITS.EXPOSURE_MAX,
+      cfg.exposure
+    ),
+    keyIntensity: clampRounded(
+      rec.keyIntensity,
+      VIEWER_LIMITS.KEY_MIN,
+      VIEWER_LIMITS.KEY_MAX,
+      cfg.keyIntensity
+    ),
+    keyLightAzimuth: Math.round(
+      clampRounded(
+        rec.keyLightAzimuth,
+        VIEWER_LIMITS.AZIMUTH_MIN,
+        VIEWER_LIMITS.AZIMUTH_MAX,
+        DEFAULT_PRODUCT_VIEWER_SETTINGS.keyLightAzimuth ?? 47
+      )
+    ),
+    keyLightElevation: Math.round(
+      clampRounded(
+        rec.keyLightElevation,
+        VIEWER_LIMITS.ELEVATION_MIN,
+        VIEWER_LIMITS.ELEVATION_MAX,
+        DEFAULT_PRODUCT_VIEWER_SETTINGS.keyLightElevation ?? 45
+      )
+    ),
+    ambientIntensity: clampRounded(
+      rec.ambientIntensity,
+      VIEWER_LIMITS.AMBIENT_MIN,
+      VIEWER_LIMITS.AMBIENT_MAX,
+      cfg.hemiIntensity
+    ),
+    rimIntensity: clampRounded(
+      rec.rimIntensity,
+      VIEWER_LIMITS.RIM_MIN,
+      VIEWER_LIMITS.RIM_MAX,
+      cfg.rimIntensity
+    ),
+    envIntensity: clampRounded(
+      rec.envIntensity,
+      VIEWER_LIMITS.ENV_MIN,
+      VIEWER_LIMITS.ENV_MAX,
+      cfg.envIntensity
+    ),
+    modelColor: sanitizeHexColor(rec.modelColor),
+    backgroundColor: sanitizeHexColor(rec.backgroundColor),
+    roughness,
+    metalness,
+    modelRotationX: Math.round(
+      clampRounded(
+        rec.modelRotationX,
+        VIEWER_LIMITS.ROTATION_MIN,
+        VIEWER_LIMITS.ROTATION_MAX,
+        0
+      )
+    ),
+    modelRotationY: Math.round(
+      clampRounded(
+        rec.modelRotationY,
+        VIEWER_LIMITS.ROTATION_MIN,
+        VIEWER_LIMITS.ROTATION_MAX,
+        0
+      )
+    ),
+    modelRotationZ: Math.round(
+      clampRounded(
+        rec.modelRotationZ,
+        VIEWER_LIMITS.ROTATION_MIN,
+        VIEWER_LIMITS.ROTATION_MAX,
+        0
+      )
+    ),
+  };
+}
+
+export function resolveProductViewerSettings(
+  product?: Pick<StudioProduct3D, 'viewerSettings'> | null
+): ProductViewerSettings {
+  return sanitizeProductViewerSettings(product?.viewerSettings);
+}
 
 export const ALLOWED_3D_EXTENSIONS = [
   'glb',
@@ -461,6 +787,10 @@ export function sanitizeProductForFirestore(
 
   if (sanitizedFiles.length > 0) {
     baseDoc.files = sanitizedFiles;
+  }
+
+  if (product.viewerSettings) {
+    baseDoc.viewerSettings = sanitizeProductViewerSettings(product.viewerSettings);
   }
 
   return baseDoc;

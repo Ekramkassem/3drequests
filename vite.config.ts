@@ -23,6 +23,8 @@ export default defineConfig(() => {
         'three/addons/controls/OrbitControls.js',
         'three/addons/environments/RoomEnvironment.js',
         'three/addons/loaders/GLTFLoader.js',
+        'three/addons/loaders/DRACOLoader.js',
+        'three/addons/libs/meshopt_decoder.module.js',
         'three/addons/loaders/OBJLoader.js',
         'three/addons/loaders/STLLoader.js',
         'three/addons/loaders/FBXLoader.js',

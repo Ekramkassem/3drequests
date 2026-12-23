@@ -207,6 +207,26 @@ export interface ProductFileAsset {
   allowDownload?: boolean;
 }
 
+export type LightingPresetId = 'studio' | 'warm' | 'dramatic' | 'high-key';
+
+export interface ProductViewerSettings {
+  lightingPreset: LightingPresetId;
+  exposure: number;
+  keyIntensity: number;
+  keyLightAzimuth?: number;
+  keyLightElevation?: number;
+  ambientIntensity: number;
+  rimIntensity: number;
+  envIntensity: number;
+  modelColor: string;
+  backgroundColor: string;
+  roughness: number | null;
+  metalness: number | null;
+  modelRotationX?: number;
+  modelRotationY?: number;
+  modelRotationZ?: number;
+}
+
 export interface StudioProduct3D {
   id: string;
   slug: string;
@@ -228,6 +248,7 @@ export interface StudioProduct3D {
   driveDownloadUrl: string;
   files?: ProductFileAsset[];
   proceduralPreset: ProceduralModelPreset;
+  viewerSettings?: ProductViewerSettings;
   isPublished: boolean;
   isStarterDemo?: boolean;
   createdAtMs?: number;

@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
@@ -18,13 +20,22 @@ import {
   ChevronRight,
   ChevronUp,
   Maximize2,
-  Palette,
   RefreshCw,
   RotateCcw,
   RotateCw,
-  Sun,
 } from 'lucide-react';
-import type { ModelFormat3D, ProceduralModelPreset, ProductFileAsset } from '../../types.ts';
+import type {
+  LightingPresetId,
+  ModelFormat3D,
+  ProceduralModelPreset,
+  ProductFileAsset,
+  ProductViewerSettings,
+} from '../../types.ts';
+import {
+  DEFAULT_PRODUCT_VIEWER_SETTINGS,
+  LIGHTING_PRESET_CONFIGS,
+  sanitizeProductViewerSettings,
+} from '../../utils/productDeliveryMath.ts';
 import {
   buildProceduralShowcaseModel,
   createBrushedBumpTexture,
@@ -32,7 +43,7 @@ import {
 } from './procedural3DModels.ts';
 import { soundFX } from '../../utils/soundFX.ts';
 
-export type LightingPresetId = 'studio' | 'warm' | 'dramatic' | 'high-key';
+export type { LightingPresetId };
 
 export type CameraAngleId = 'hero' | 'front' | 'side' | 'back' | 'top' | 'detail';
 
@@ -48,21 +59,11 @@ interface Interactive3DModelViewerProps {
   versions?: ProductFileAsset[];
   activeVersionId?: string;
   paused?: boolean;
+  viewerSettings?: ProductViewerSettings;
   onSelectVersion?: (versionId: string) => void;
   onLoadStateChange?: (state: ViewerLoadState, progress?: ModelLoadProgressSnapshot) => void;
   className?: string;
 }
-
-const COLOR_SWATCHES = [
-  { id: 'original', label: 'Original', hex: '' },
-  { id: 'obsidian', label: 'Obsidian', hex: '#1e222b' },
-  { id: 'crimson', label: 'Crimson', hex: '#d92638' },
-  { id: 'titanium', label: 'Titanium', hex: '#c8d0db' },
-  { id: 'gold', label: 'Brushed Gold', hex: '#d4a64a' },
-  { id: 'cobalt', label: 'Cobalt', hex: '#2563eb' },
-  { id: 'emerald', label: 'Emerald', hex: '#10b981' },
-  { id: 'ivory', label: 'Ivory Clay', hex: '#e5dfd5' },
-] as const;
 
 const CAMERA_PRESETS: Record<
   CameraAngleId,
@@ -74,71 +75,6 @@ const CAMERA_PRESETS: Record<
   back: { label: 'Back', pos: [0, 1.2, -4.65], target: [0, 0.82, 0] },
   top: { label: 'Top', pos: [0.01, 4.9, 1.15], target: [0, 0.75, 0] },
   detail: { label: 'Close-Up', pos: [1.95, 1.45, 2.25], target: [0, 1.0, 0] },
-};
-
-const LIGHTING_PRESETS: Record<
-  LightingPresetId,
-  {
-    label: string;
-    bgHex: string;
-    keyColor: string;
-    keyIntensity: number;
-    hemiSky: string;
-    hemiGround: string;
-    hemiIntensity: number;
-    rimColor: string;
-    rimIntensity: number;
-    exposure: number;
-  }
-> = {
-  studio: {
-    label: 'Studio',
-    bgHex: '#0c0d10',
-    keyColor: '#fff4e6',
-    keyIntensity: 2.3,
-    hemiSky: '#a8c6ff',
-    hemiGround: '#1a1b20',
-    hemiIntensity: 1.05,
-    rimColor: '#56c2ff',
-    rimIntensity: 1.45,
-    exposure: 1.12,
-  },
-  warm: {
-    label: 'Warm Gallery',
-    bgHex: '#13100e',
-    keyColor: '#ffd9b3',
-    keyIntensity: 2.55,
-    hemiSky: '#ffe7cc',
-    hemiGround: '#241a15',
-    hemiIntensity: 0.95,
-    rimColor: '#fe4a55',
-    rimIntensity: 1.35,
-    exposure: 1.15,
-  },
-  dramatic: {
-    label: 'Dramatic Rim',
-    bgHex: '#07080b',
-    keyColor: '#e8efff',
-    keyIntensity: 1.75,
-    hemiSky: '#50648f',
-    hemiGround: '#0a0b10',
-    hemiIntensity: 0.65,
-    rimColor: '#fe1e34',
-    rimIntensity: 2.45,
-    exposure: 1.08,
-  },
-  'high-key': {
-    label: 'Bright Clay',
-    bgHex: '#23262d',
-    keyColor: '#ffffff',
-    keyIntensity: 2.65,
-    hemiSky: '#eef4ff',
-    hemiGround: '#4a4e58',
-    hemiIntensity: 1.4,
-    rimColor: '#c2ddff',
-    rimIntensity: 1.2,
-    exposure: 1.2,
-  },
 };
 
 function detectSoftwareWebGL(): boolean {
@@ -156,10 +92,10 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-type DockTab = 'angles' | 'colors' | 'lighting';
-
 const _targetCamPos = new THREE.Vector3();
 const _targetLookAt = new THREE.Vector3();
+const _rotBox = new THREE.Box3();
+const _rotCenter = new THREE.Vector3();
 
 const INITIAL_PROGRESS: ModelLoadProgressSnapshot = {
   percent: 0,
@@ -179,18 +115,19 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
   versions = [],
   activeVersionId,
   paused = false,
+  viewerSettings,
   onSelectVersion,
   onLoadStateChange,
   className = '',
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
 
-  const [dockTab, setDockTab] = useState<DockTab>('colors');
+  const resolvedSettings = sanitizeProductViewerSettings(
+    viewerSettings || DEFAULT_PRODUCT_VIEWER_SETTINGS
+  );
+
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
   const [activeAngle, setActiveAngle] = useState<CameraAngleId>('hero');
-  const [activeColorHex, setActiveColorHex] = useState<string>('');
-  const [customColorHex, setCustomColorHex] = useState<string>('#fe1e34');
-  const [activeLighting, setActiveLighting] = useState<LightingPresetId>('studio');
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [loadingState, setLoadingState] = useState<ViewerLoadState>(paused ? 'idle' : 'loading');
   const [loadProgress, setLoadProgress] = useState<ModelLoadProgressSnapshot>(INITIAL_PROGRESS);
@@ -203,13 +140,14 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
   onLoadStateChangeRef.current = onLoadStateChange;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const settingsRef = useRef<ProductViewerSettings>(resolvedSettings);
+  settingsRef.current = resolvedSettings;
   const abortControllerRef = useRef<AbortController | null>(null);
   const loadSeqRef = useRef<number>(0);
 
-  // Imperative bridge ref so React HUD changes never rebuild the WebGLRenderer
+  // Imperative bridge ref so React HUD / admin slider changes never rebuild the WebGLRenderer
   const engineRef = useRef<{
-    applyColor: (colorHex: string) => void;
-    applyLighting: (preset: LightingPresetId) => void;
+    applySettings: (settings: ProductViewerSettings) => void;
     transitionCamera: (angle: CameraAngleId) => void;
     setAutoRotate: (enabled: boolean) => void;
     loadSubject: (
@@ -221,9 +159,6 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     ) => Promise<void>;
     requestRender: () => void;
   } | null>(null);
-
-  const colorRef = useRef(activeColorHex);
-  colorRef.current = activeColorHex;
 
   const updateProgressState = (
     nextState: ViewerLoadState,
@@ -268,9 +203,13 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
       return;
     }
 
+    const initSettings = settingsRef.current;
+    const initPreset = LIGHTING_PRESET_CONFIGS[initSettings.lightingPreset];
+    const initBg = initSettings.backgroundColor || initPreset.bgHex;
+
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = initSettings.exposure;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -285,14 +224,15 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(LIGHTING_PRESETS.studio.bgHex);
-    scene.fog = new THREE.FogExp2(LIGHTING_PRESETS.studio.bgHex, 0.048);
+    scene.background = new THREE.Color(initBg);
+    scene.fog = new THREE.FogExp2(initBg, 0.045);
 
     // Mandatory studio PBR environment reflections (RoomEnvironment)
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = initSettings.envIntensity;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -312,12 +252,24 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     controls.autoRotateSpeed = 1.4;
     controls.update();
 
-    // 3-Point Warm/Cool Studio Lighting Rig
-    const hemiLight = new THREE.HemisphereLight('#a8c6ff', '#1a1b20', 1.05);
+    // 3-Point Warm/Cool Studio Lighting Rig (driven by creator viewerSettings)
+    const hemiLight = new THREE.HemisphereLight(
+      initPreset.hemiSky,
+      initPreset.hemiGround,
+      initSettings.ambientIntensity
+    );
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff4e6', 2.3);
-    keyLight.position.set(4.5, 6.2, 4.2);
+    const positionKeyLight = (light: THREE.DirectionalLight, settings: ProductViewerSettings) => {
+      const radius = 8.75;
+      const azRad = ((settings.keyLightAzimuth ?? 47) * Math.PI) / 180;
+      const elRad = ((settings.keyLightElevation ?? 45) * Math.PI) / 180;
+      const horiz = radius * Math.cos(elRad);
+      light.position.set(horiz * Math.sin(azRad), radius * Math.sin(elRad), horiz * Math.cos(azRad));
+    };
+
+    const keyLight = new THREE.DirectionalLight(initPreset.keyColor, initSettings.keyIntensity);
+    positionKeyLight(keyLight, initSettings);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
@@ -332,7 +284,7 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#56c2ff', 1.45);
+    const rimLight = new THREE.DirectionalLight(initPreset.rimColor, initSettings.rimIntensity);
     rimLight.position.set(-4.2, 3.6, -4.4);
     scene.add(rimLight);
 
@@ -455,22 +407,39 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     controls.addEventListener('start', onControlStart);
     controls.addEventListener('change', onControlChange);
 
-    function applyColor(colorHex: string) {
+    function applyMaterialSettings(settings: ProductViewerSettings) {
       clearOverrideMaterials();
-      const tintColor = colorHex ? new THREE.Color(colorHex) : null;
+      const tintColor = settings.modelColor ? new THREE.Color(settings.modelColor) : null;
+      const overrideRoughness = settings.roughness !== null;
+      const overrideMetalness = settings.metalness !== null;
+      const hasOverride = Boolean(tintColor || overrideRoughness || overrideMetalness);
 
-      const cloneWithSolidTint = (baseMat: THREE.Material | undefined): THREE.Material => {
+      const cloneWithOverrides = (baseMat: THREE.Material | undefined): THREE.Material => {
         const cloned = baseMat?.clone ? baseMat.clone() : new THREE.MeshStandardMaterial();
-        if ('color' in cloned && cloned.color && tintColor) {
-          (cloned as THREE.MeshStandardMaterial).color.copy(tintColor);
+        const std = cloned as THREE.MeshStandardMaterial;
+        if (tintColor) {
+          if ('color' in std && std.color) {
+            std.color.copy(tintColor);
+          }
+          // Suspend per-vertex multi-color and diffuse map so creator solid color tint is clean.
+          if ('vertexColors' in std) {
+            std.vertexColors = false;
+          }
+          if ('map' in std) {
+            std.map = null;
+          }
         }
-        // Temporarily suspend per-vertex multi-color and diffuse map so swatch tinting is clean;
-        // Original restores the unmodified originalMaterial verbatim.
-        if ('vertexColors' in cloned) {
-          (cloned as THREE.MeshStandardMaterial).vertexColors = false;
+        if (overrideRoughness && 'roughness' in std) {
+          std.roughness = settings.roughness as number;
+          if ('roughnessMap' in std) {
+            std.roughnessMap = null;
+          }
         }
-        if ('map' in cloned) {
-          (cloned as THREE.MeshStandardMaterial).map = null;
+        if (overrideMetalness && 'metalness' in std) {
+          std.metalness = settings.metalness as number;
+          if ('metalnessMap' in std) {
+            std.metalnessMap = null;
+          }
         }
         cloned.needsUpdate = true;
         overrideMaterials.add(cloned);
@@ -481,7 +450,7 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
 
-        if (!tintColor) {
+        if (!hasOverride) {
           if (mesh.userData.originalMaterial) {
             mesh.material = mesh.userData.originalMaterial;
           }
@@ -490,27 +459,49 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
 
         const orig = mesh.userData.originalMaterial;
         if (Array.isArray(orig)) {
-          mesh.material = orig.map((m) => cloneWithSolidTint(m));
+          mesh.material = orig.map((m) => cloneWithOverrides(m));
         } else {
-          mesh.material = cloneWithSolidTint(orig);
+          mesh.material = cloneWithOverrides(orig);
         }
       });
-
-      requestRender();
     }
 
-    function applyLighting(presetId: LightingPresetId) {
-      const cfg = LIGHTING_PRESETS[presetId];
-      scene.background = new THREE.Color(cfg.bgHex);
-      scene.fog = new THREE.FogExp2(cfg.bgHex, 0.048);
+    function applyModelRotation(settings: ProductViewerSettings) {
+      subjectHolder.rotation.order = 'YXZ';
+      subjectHolder.rotation.set(
+        THREE.MathUtils.degToRad(settings.modelRotationX ?? 0),
+        THREE.MathUtils.degToRad(settings.modelRotationY ?? 0),
+        THREE.MathUtils.degToRad(settings.modelRotationZ ?? 0)
+      );
+      subjectHolder.position.set(0, 0, 0);
+      if (subjectHolder.children.length === 0) return;
+      subjectHolder.updateMatrixWorld(true);
+      _rotBox.setFromObject(subjectHolder);
+      if (_rotBox.isEmpty()) return;
+      _rotBox.getCenter(_rotCenter);
+      subjectHolder.position.x = -_rotCenter.x;
+      subjectHolder.position.z = -_rotCenter.z;
+      subjectHolder.position.y = -(_rotBox.min.y - 0.02);
+      subjectHolder.updateMatrixWorld(true);
+    }
+
+    function applySettings(settings: ProductViewerSettings) {
+      const cfg = LIGHTING_PRESET_CONFIGS[settings.lightingPreset];
+      const bgHex = settings.backgroundColor || cfg.bgHex;
+      scene.background = new THREE.Color(bgHex);
+      scene.fog = new THREE.FogExp2(bgHex, 0.045);
       keyLight.color.set(cfg.keyColor);
-      keyLight.intensity = cfg.keyIntensity;
+      keyLight.intensity = settings.keyIntensity;
+      positionKeyLight(keyLight, settings);
       hemiLight.color.set(cfg.hemiSky);
       hemiLight.groundColor.set(cfg.hemiGround);
-      hemiLight.intensity = cfg.hemiIntensity;
+      hemiLight.intensity = settings.ambientIntensity;
       rimLight.color.set(cfg.rimColor);
-      rimLight.intensity = cfg.rimIntensity;
-      renderer.toneMappingExposure = cfg.exposure;
+      rimLight.intensity = settings.rimIntensity;
+      scene.environmentIntensity = settings.envIntensity;
+      renderer.toneMappingExposure = settings.exposure;
+      applyModelRotation(settings);
+      applyMaterialSettings(settings);
       requestRender();
     }
 
@@ -550,7 +541,8 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
 
       normalizeModelGroup(nextObj, 2.25);
       subjectHolder.add(nextObj);
-      applyColor(colorRef.current);
+      applyModelRotation(settingsRef.current);
+      applyMaterialSettings(settingsRef.current);
 
       if (!isSoftwareGl) {
         renderer.compile(scene, camera);
@@ -559,6 +551,9 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     }
 
     const yieldFrame = () => new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('/draco/gltf/');
 
     async function loadSubject(
       url: string | null | undefined,
@@ -635,6 +630,7 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
       }
 
       let downloadedBuffer: ArrayBuffer | null = null;
+      let downloadSucceeded = false;
       let resolvedUrl = url;
       let lastStreamErr: unknown = null;
 
@@ -664,6 +660,7 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
             ? lastStreamErr
             : new Error('Unable to download external 3D asset');
         }
+        downloadSucceeded = true;
 
         if (isDisposed || seq !== loadSeqRef.current) return;
 
@@ -714,6 +711,8 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
           loadedObj = fbxLoader.parse(downloadedBuffer, resourcePath);
         } else {
           const gltfLoader = new GLTFLoader();
+          gltfLoader.setDRACOLoader(dracoLoader);
+          gltfLoader.setMeshoptDecoder(MeshoptDecoder);
           const gltf = await gltfLoader.parseAsync(downloadedBuffer, resourcePath);
           loadedObj = gltf.scene;
         }
@@ -746,7 +745,9 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
         updateProgressState('ready', {
           percent: 100,
           stage: 'Studio Fallback Ready',
-          detail: 'Could not reach external file; studio preview active',
+          detail: downloadSucceeded
+            ? 'Could not decode 3D geometry; studio preview active'
+            : 'Could not reach external file; studio preview active',
           loadedBytes: 0,
           totalBytes: 0,
         });
@@ -756,7 +757,9 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
         setLoadNotice(
           isMissingTempLocal
             ? '3D file expired from temporary storage — re-upload to Cloud/Drive in CRM · Showing template preview'
-            : 'External 3D file could not stream right now · Showing studio preview'
+            : downloadSucceeded
+              ? '3D file could not be decoded in browser · Showing studio preview'
+              : 'External 3D file could not stream right now · Showing studio preview'
         );
       }
     }
@@ -785,8 +788,7 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     resizeObserver.observe(container);
 
     engineRef.current = {
-      applyColor,
-      applyLighting,
+      applySettings,
       transitionCamera,
       setAutoRotate: (enabled) => {
         continuousSpin = enabled && !isSoftwareGl;
@@ -825,6 +827,7 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
       }
       brushedBumpTex.dispose();
       envTarget.dispose();
+      dracoLoader.dispose();
       renderer.dispose();
       engineRef.current = null;
     };
@@ -850,22 +853,16 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     }
   }, [modelUrl, fallbackDriveProxyUrl, modelFormat, proceduralPreset, paused, retryCounter]);
 
-  const handleSelectColor = (hex: string) => {
-    soundFX.playSelect();
-    setActiveColorHex(hex);
-    engineRef.current?.applyColor(hex);
-  };
+  // Live-apply creator lighting/exposure/color/finish/rotation changes imperatively without reloading model
+  const settingsKey = `${resolvedSettings.lightingPreset}|${resolvedSettings.exposure}|${resolvedSettings.keyIntensity}|${resolvedSettings.keyLightAzimuth ?? 47}|${resolvedSettings.keyLightElevation ?? 45}|${resolvedSettings.ambientIntensity}|${resolvedSettings.rimIntensity}|${resolvedSettings.envIntensity}|${resolvedSettings.modelColor}|${resolvedSettings.backgroundColor}|${resolvedSettings.roughness ?? 'orig'}|${resolvedSettings.metalness ?? 'orig'}|${resolvedSettings.modelRotationX ?? 0}|${resolvedSettings.modelRotationY ?? 0}|${resolvedSettings.modelRotationZ ?? 0}`;
+  useEffect(() => {
+    engineRef.current?.applySettings(settingsRef.current);
+  }, [settingsKey]);
 
   const handleSelectAngle = (angle: CameraAngleId) => {
     soundFX.playSelect();
     setActiveAngle(angle);
     engineRef.current?.transitionCamera(angle);
-  };
-
-  const handleSelectLighting = (lighting: LightingPresetId) => {
-    soundFX.playSelect();
-    setActiveLighting(lighting);
-    engineRef.current?.applyLighting(lighting);
   };
 
   const handleToggleAutoRotate = () => {
@@ -875,26 +872,27 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
     engineRef.current?.setAutoRotate(next);
   };
 
-  const handleResetAll = () => {
+  const handleResetView = () => {
     soundFX.playSelect();
     setActiveAngle('hero');
-    setActiveColorHex('');
-    setActiveLighting('studio');
     setAutoRotate(false);
-    engineRef.current?.applyColor('');
-    engineRef.current?.applyLighting('studio');
     engineRef.current?.setAutoRotate(false);
     engineRef.current?.transitionCamera('hero');
   };
+
+  const activeBgHex =
+    resolvedSettings.backgroundColor ||
+    LIGHTING_PRESET_CONFIGS[resolvedSettings.lightingPreset].bgHex;
 
   return (
     <div
       data-testid="product-3d-viewport"
       data-version={activeVersionId || 'default'}
-      data-color={activeColorHex || 'original'}
+      data-color={resolvedSettings.modelColor || 'original'}
       data-camera={activeAngle}
-      data-lighting={activeLighting}
-      className={`relative w-full h-full min-h-[460px] bg-[#0c0d10] overflow-hidden select-none ${className}`}
+      data-lighting={resolvedSettings.lightingPreset}
+      style={{ backgroundColor: activeBgHex }}
+      className={`relative w-full h-full min-h-[400px] overflow-hidden select-none ${className}`}
     >
       {/* Dedicated Isolated WebGL Canvas Container */}
       <div
@@ -1094,40 +1092,33 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
 
         {!dockCollapsed && (
           <div className="pointer-events-auto w-full rounded-[14px] bg-[#111116]/96 border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.65)] p-2.5 sm:p-3 space-y-2.5">
-            {/* Primary Dock Tabs + Quick Utility Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
-              <div className="flex items-center gap-1 bg-[#0a0a0d] p-1 rounded-[9px] border border-white/10">
-                {(
-                  [
-                    { id: 'colors', label: 'Colors', icon: Palette },
-                    { id: 'angles', label: 'Angles', icon: Camera },
-                    { id: 'lighting', label: 'Lighting', icon: Sun },
-                  ] as const
-                ).map((tab) => {
-                  const Icon = tab.icon;
-                  const active = dockTab === tab.id;
+            {/* Visitor Camera Controls Only — Lighting, Exposure & Color are Admin-Curated */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <span className="inline-flex items-center gap-1 px-2 text-[11px] font-mono text-[#9b98a6] shrink-0">
+                  <Camera className="w-3.5 h-3.5 text-[#fe1e34]" />
+                  <span className="hidden sm:inline">View</span>
+                </span>
+                {(Object.keys(CAMERA_PRESETS) as CameraAngleId[]).map((angleId) => {
+                  const active = activeAngle === angleId;
                   return (
                     <button
-                      key={tab.id}
+                      key={angleId}
                       type="button"
-                      onClick={() => {
-                        soundFX.playSelect();
-                        setDockTab(tab.id);
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[7px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      onClick={() => handleSelectAngle(angleId)}
+                      className={`px-2.5 sm:px-3 py-1.5 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-[#fe1e34] text-white'
-                          : 'text-[#b5b3be] hover:text-white hover:bg-white/5'
+                          ? 'bg-[#fe1e34]/20 border-[#fe1e34] text-white'
+                          : 'bg-[#191920] border-white/10 text-[#c9c7d1] hover:border-white/30 hover:text-white'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{tab.label}</span>
+                      {CAMERA_PRESETS[angleId].label}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleToggleAutoRotate}
@@ -1143,8 +1134,8 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
                 </button>
                 <button
                   type="button"
-                  onClick={handleResetAll}
-                  aria-label="Reset 3D view and color"
+                  onClick={handleResetView}
+                  aria-label="Reset 3D camera angle"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] text-xs font-medium bg-white/[0.04] border border-white/12 text-[#c9c7d1] hover:text-white hover:border-white/30 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -1152,96 +1143,6 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
                 </button>
               </div>
             </div>
-
-            {/* Tab Controls Area */}
-            {dockTab === 'colors' && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-                {COLOR_SWATCHES.map((swatch) => {
-                  const active = activeColorHex === swatch.hex;
-                  return (
-                    <button
-                      key={swatch.id}
-                      type="button"
-                      onClick={() => handleSelectColor(swatch.hex)}
-                      aria-label={`Color ${swatch.label}`}
-                      className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-white/12 border-[#fe1e34] text-white'
-                          : 'bg-[#191920] border-white/10 text-[#c9c7d1] hover:border-white/30 hover:text-white'
-                      }`}
-                    >
-                      <span
-                        className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
-                        style={{
-                          background: swatch.hex
-                            ? swatch.hex
-                            : 'conic-gradient(#fe1e34, #f59e0b, #22d3ee, #fe1e34)',
-                        }}
-                      />
-                      <span>{swatch.label}</span>
-                    </button>
-                  );
-                })}
-
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-[#191920] border border-white/12 text-xs text-[#c9c7d1] hover:text-white cursor-pointer shrink-0 whitespace-nowrap">
-                  <input
-                    type="color"
-                    aria-label="Custom 3D model color"
-                    value={customColorHex}
-                    onChange={(e) => {
-                      setCustomColorHex(e.target.value);
-                      handleSelectColor(e.target.value);
-                    }}
-                    className="w-4 h-4 rounded border-0 bg-transparent cursor-pointer"
-                  />
-                  <span>Custom</span>
-                </label>
-              </div>
-            )}
-
-            {dockTab === 'angles' && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {(Object.keys(CAMERA_PRESETS) as CameraAngleId[]).map((angleId) => {
-                  const active = activeAngle === angleId;
-                  return (
-                    <button
-                      key={angleId}
-                      type="button"
-                      onClick={() => handleSelectAngle(angleId)}
-                      className={`px-3 py-1.5 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-[#fe1e34]/20 border-[#fe1e34] text-white'
-                          : 'bg-[#191920] border-white/10 text-[#c9c7d1] hover:border-white/30 hover:text-white'
-                      }`}
-                    >
-                      {CAMERA_PRESETS[angleId].label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {dockTab === 'lighting' && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {(Object.keys(LIGHTING_PRESETS) as LightingPresetId[]).map((lightId) => {
-                  const active = activeLighting === lightId;
-                  return (
-                    <button
-                      key={lightId}
-                      type="button"
-                      onClick={() => handleSelectLighting(lightId)}
-                      className={`px-3 py-1.5 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-[#fe1e34]/20 border-[#fe1e34] text-white'
-                          : 'bg-[#191920] border-white/10 text-[#c9c7d1] hover:border-white/30 hover:text-white'
-                      }`}
-                    >
-                      {LIGHTING_PRESETS[lightId].label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         )}
       </div>

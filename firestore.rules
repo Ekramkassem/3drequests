@@ -216,13 +216,44 @@ service cloud.firestore {
         && (!('allowDownload' in item) || item.allowDownload is bool);
     }
 
+    function isValidProductViewerSettings(settings) {
+      return settings is map
+        && settings.keys().hasOnly([
+          'lightingPreset', 'exposure', 'keyIntensity',
+          'keyLightAzimuth', 'keyLightElevation',
+          'ambientIntensity', 'rimIntensity', 'envIntensity',
+          'modelColor', 'backgroundColor', 'roughness', 'metalness',
+          'modelRotationX', 'modelRotationY', 'modelRotationZ'
+        ])
+        && settings.keys().hasAll([
+          'lightingPreset', 'exposure', 'keyIntensity', 'ambientIntensity',
+          'rimIntensity', 'envIntensity', 'modelColor', 'backgroundColor',
+          'roughness', 'metalness'
+        ])
+        && settings.lightingPreset in ['studio', 'warm', 'dramatic', 'high-key']
+        && settings.exposure is number && settings.exposure >= 0.2 && settings.exposure <= 2.0
+        && settings.keyIntensity is number && settings.keyIntensity >= 0 && settings.keyIntensity <= 4.0
+        && (!('keyLightAzimuth' in settings) || (settings.keyLightAzimuth is number && settings.keyLightAzimuth >= 0 && settings.keyLightAzimuth <= 360))
+        && (!('keyLightElevation' in settings) || (settings.keyLightElevation is number && settings.keyLightElevation >= 5 && settings.keyLightElevation <= 85))
+        && settings.ambientIntensity is number && settings.ambientIntensity >= 0 && settings.ambientIntensity <= 2.5
+        && settings.rimIntensity is number && settings.rimIntensity >= 0 && settings.rimIntensity <= 4.0
+        && settings.envIntensity is number && settings.envIntensity >= 0 && settings.envIntensity <= 2.0
+        && settings.modelColor is string && settings.modelColor.matches('^$|^#[0-9a-fA-F]{6}$')
+        && settings.backgroundColor is string && settings.backgroundColor.matches('^$|^#[0-9a-fA-F]{6}$')
+        && (settings.roughness == null || (settings.roughness is number && settings.roughness >= 0.05 && settings.roughness <= 1.0))
+        && (settings.metalness == null || (settings.metalness is number && settings.metalness >= 0 && settings.metalness <= 1.0))
+        && (!('modelRotationX' in settings) || (settings.modelRotationX is number && settings.modelRotationX >= -180 && settings.modelRotationX <= 180))
+        && (!('modelRotationY' in settings) || (settings.modelRotationY is number && settings.modelRotationY >= -180 && settings.modelRotationY <= 180))
+        && (!('modelRotationZ' in settings) || (settings.modelRotationZ is number && settings.modelRotationZ >= -180 && settings.modelRotationZ <= 180));
+    }
+
     function isValidStudioProductData(data, productId) {
       return data.keys().hasOnly([
           'id', 'slug', 'name', 'description', 'thumbnailUrl',
           'priceUsd', 'taxMode', 'taxValue', 'taxAmountUsd', 'totalUsd', 'currency',
           'modelFormat', 'modelFileName', 'modelFileSizeBytes', 'modelUrl',
           'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'files', 'proceduralPreset',
-          'isPublished', 'updatedBy', 'createdAt', 'updatedAt'
+          'viewerSettings', 'isPublished', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasAll([
           'id', 'slug', 'name', 'description', 'thumbnailUrl',
@@ -256,6 +287,7 @@ service cloud.firestore {
           && (data.files.size() == 0 || isValidProductFileAsset(data.files[0]))
         ))
         && data.proceduralPreset in ['mecha-helm', 'chrono-core', 'sentinel-bust']
+        && (!('viewerSettings' in data) || isValidProductViewerSettings(data.viewerSettings))
         && data.isPublished is bool
         && data.updatedBy == request.auth.uid;
     }
@@ -425,7 +457,7 @@ service cloud.firestore {
           'priceUsd', 'taxMode', 'taxValue', 'taxAmountUsd', 'totalUsd', 'currency',
           'modelFormat', 'modelFileName', 'modelFileSizeBytes', 'modelUrl',
           'driveFileId', 'driveShareUrl', 'driveDownloadUrl', 'files', 'proceduralPreset',
-          'isPublished', 'updatedBy', 'updatedAt'
+          'viewerSettings', 'isPublished', 'updatedBy', 'updatedAt'
         ])
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time;

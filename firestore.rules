@@ -18,7 +18,8 @@ service cloud.firestore {
 
     function isBootstrapAdmin() {
       return isVerifiedUser()
-        && request.auth.token.email == 'yosiffathy2020@gmail.com';
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'yosiffathy2020@gmail.com';
     }
 
     function isAdmin() {
@@ -238,8 +239,8 @@ service cloud.firestore {
         && settings.ambientIntensity is number && settings.ambientIntensity >= 0 && settings.ambientIntensity <= 2.5
         && settings.rimIntensity is number && settings.rimIntensity >= 0 && settings.rimIntensity <= 4.0
         && settings.envIntensity is number && settings.envIntensity >= 0 && settings.envIntensity <= 2.0
-        && settings.modelColor is string && settings.modelColor.matches('^$|^#[0-9a-fA-F]{6}$')
-        && settings.backgroundColor is string && settings.backgroundColor.matches('^$|^#[0-9a-fA-F]{6}$')
+        && settings.modelColor is string && (settings.modelColor.size() == 0 || settings.modelColor.matches('^#[0-9a-fA-F]{6}$'))
+        && settings.backgroundColor is string && (settings.backgroundColor.size() == 0 || settings.backgroundColor.matches('^#[0-9a-fA-F]{6}$'))
         && (settings.roughness == null || (settings.roughness is number && settings.roughness >= 0.05 && settings.roughness <= 1.0))
         && (settings.metalness == null || (settings.metalness is number && settings.metalness >= 0 && settings.metalness <= 1.0))
         && (!('modelRotationX' in settings) || (settings.modelRotationX is number && settings.modelRotationX >= -180 && settings.modelRotationX <= 180))

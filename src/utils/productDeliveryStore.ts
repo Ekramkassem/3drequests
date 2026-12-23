@@ -355,9 +355,15 @@ export async function saveStudioProduct(
     } catch {
       // Logged
     }
+    const errCode = (error as { code?: string } | null)?.code;
+    const baseMsg = error instanceof Error ? error.message : 'Failed to save product to Firestore.';
+    const detail =
+      errCode === 'permission-denied'
+        ? ` (${auth.currentUser?.email || 'signed-out'}, verified: ${String(auth.currentUser?.emailVerified)}, db: ${auth.app.options.projectId})`
+        : '';
     return {
       ok: false,
-      error: error instanceof Error ? error.message : 'Failed to save product to Firestore.',
+      error: `${baseMsg}${detail}`,
     };
   }
 }
@@ -366,7 +372,8 @@ export async function saveProductViewerSettings(
   productSlug: string,
   viewerSettings: unknown
 ): Promise<{ ok: boolean; viewerSettings?: ReturnType<typeof sanitizeProductViewerSettings>; error?: string }> {
-  const uid = auth.currentUser?.uid;
+  const user = auth.currentUser;
+  const uid = user?.uid;
   if (!uid) {
     return { ok: false, error: 'You must be signed in as Studio Admin to save 3D stage settings.' };
   }
@@ -392,9 +399,16 @@ export async function saveProductViewerSettings(
     } catch {
       // Logged
     }
+    const errCode = (error as { code?: string } | null)?.code;
+    const baseMsg =
+      error instanceof Error ? error.message : 'Failed to save 3D stage settings to Firestore.';
+    const detail =
+      errCode === 'permission-denied'
+        ? ` (path: studio_products/${slug}, signed in: ${user?.email || 'none'}, verified: ${String(user?.emailVerified)})`
+        : '';
     return {
       ok: false,
-      error: error instanceof Error ? error.message : 'Failed to save 3D stage settings to Firestore.',
+      error: `${baseMsg}${detail}`,
     };
   }
 }

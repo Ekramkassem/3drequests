@@ -77,6 +77,7 @@ import {
 import { Interactive3DModelViewer } from '../product/Interactive3DModelViewer.tsx';
 import {
   deleteStudioProduct,
+  saveProductViewerSettings,
   saveStudioProduct,
   subscribeProductDownloads,
   subscribeProductOrders,
@@ -244,6 +245,11 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
 
   // Upload & saving states
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isSavingStage, setIsSavingStage] = useState<boolean>(false);
+  const [stageSaveFeedback, setStageSaveFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [uploadingThumb, setUploadingThumb] = useState<boolean>(false);
   const [uploading3D, setUploading3D] = useState<boolean>(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -446,7 +452,21 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     [draft?.viewerSettings]
   );
 
+  const savedViewerSettingsForSelected = useMemo<ProductViewerSettings>(() => {
+    const matched = selectedSlug ? products.find((p) => p.slug === selectedSlug) : undefined;
+    return sanitizeProductViewerSettings(matched?.viewerSettings);
+  }, [products, selectedSlug]);
+
+  const hasUnsavedViewerSettings = useMemo(() => {
+    if (!draft) return false;
+    if (isCreating || !selectedSlug || draft.isStarterDemo) return true;
+    const matched = products.find((p) => p.slug === selectedSlug);
+    if (!matched?.viewerSettings) return true;
+    return JSON.stringify(draftViewerSettings) !== JSON.stringify(savedViewerSettingsForSelected);
+  }, [draft, isCreating, selectedSlug, products, draftViewerSettings, savedViewerSettingsForSelected]);
+
   const updateViewerSettings = (patch: Partial<ProductViewerSettings>) => {
+    setStageSaveFeedback(null);
     setDraft((prev) => {
       if (!prev) return prev;
       const current = sanitizeProductViewerSettings(prev.viewerSettings);
@@ -459,6 +479,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
 
   const applyViewerPreset = (presetId: LightingPresetId) => {
     soundFX.playSelect();
+    setStageSaveFeedback(null);
     setDraft((prev) => {
       if (!prev) return prev;
       const current = sanitizeProductViewerSettings(prev.viewerSettings);
@@ -471,6 +492,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
 
   const resetViewerSettings = () => {
     soundFX.playSelect();
+    setStageSaveFeedback(null);
     setDraft((prev) =>
       prev ? { ...prev, viewerSettings: { ...DEFAULT_PRODUCT_VIEWER_SETTINGS } } : prev
     );
@@ -520,6 +542,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     setDraft({ ...prod, files: getDraftFilesList(prod) });
     setDriveLinkInput('');
     setSlugTouched(true);
+    setStageSaveFeedback(null);
   };
 
   const handleStartNewProduct = () => {
@@ -531,6 +554,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
     setDriveLinkInput('');
     setUploadFileRole('both');
     setSlugTouched(false);
+    setStageSaveFeedback(null);
   };
 
   const handleCopyShareLink = (slugToCopy: string) => {
@@ -827,12 +851,99 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
       setSelectedSlug(res.product.slug);
       setDraft({ ...res.product, files: getDraftFilesList(res.product) });
       setSlugTouched(true);
+      setStageSaveFeedback({
+        type: 'success',
+        text: 'Saved for all visitors',
+      });
       onToast(
         'success',
         `Saved "${res.product.name}"! Shareable link: ${buildProductShareUrl(res.product.slug)}`
       );
     } else {
+      setStageSaveFeedback({
+        type: 'error',
+        text: res.error || 'Could not save product.',
+      });
       onToast('error', res.error || 'Could not save product.');
+    }
+  };
+
+  const handleSaveStageSettings = async () => {
+    if (!draft) return;
+    if (!isAdmin) {
+      const msg = 'Sign in as Studio Admin to save 3D stage settings.';
+      setStageSaveFeedback({ type: 'error', text: msg });
+      onToast('error', msg);
+      return;
+    }
+
+    if (isCreating || !selectedSlug || draft.isStarterDemo) {
+      const cleanSlug = slugifyProductSlug(draft.slug || draft.name, '');
+      if (!isValidProductSlug(cleanSlug)) {
+        const msg = 'Enter a valid product URL ending (slug) before saving stage settings.';
+        setStageSaveFeedback({ type: 'error', text: msg });
+        onToast('error', msg);
+        return;
+      }
+      if (!draft.name.trim()) {
+        const msg = 'Enter a product name before saving stage settings.';
+        setStageSaveFeedback({ type: 'error', text: msg });
+        onToast('error', msg);
+        return;
+      }
+      setIsSavingStage(true);
+      const res = await saveStudioProduct({
+        ...draft,
+        slug: cleanSlug,
+        id: cleanSlug,
+        viewerSettings: draftViewerSettings,
+      });
+      setIsSavingStage(false);
+      if (res.ok && res.product) {
+        soundFX.playPowerup(true);
+        setIsCreating(false);
+        setSelectedSlug(res.product.slug);
+        setDraft({ ...res.product, files: getDraftFilesList(res.product) });
+        setSlugTouched(true);
+        setStageSaveFeedback({
+          type: 'success',
+          text: 'Saved product & 3D stage for all visitors',
+        });
+        onToast('success', `Saved 3D stage settings for "${res.product.name}".`);
+      } else {
+        const msg = res.error || 'Could not save 3D stage settings.';
+        setStageSaveFeedback({ type: 'error', text: msg });
+        onToast('error', msg);
+      }
+      return;
+    }
+
+    setIsSavingStage(true);
+    setStageSaveFeedback(null);
+    const res = await saveProductViewerSettings(selectedSlug, draftViewerSettings);
+    setIsSavingStage(false);
+
+    if (res.ok && res.viewerSettings) {
+      const savedSettings = res.viewerSettings;
+      soundFX.playPowerup(true);
+      setDraft((prev) => (prev ? { ...prev, viewerSettings: savedSettings } : prev));
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.slug === selectedSlug ? { ...item, viewerSettings: savedSettings } : item
+        )
+      );
+      setStageSaveFeedback({
+        type: 'success',
+        text: 'Saved for all visitors',
+      });
+      onToast(
+        'success',
+        `Saved 3D stage settings for "${draft.name}". Visitors now see this default view.`
+      );
+    } else {
+      const msg = res.error || 'Could not save 3D stage settings.';
+      setStageSaveFeedback({ type: 'error', text: msg });
+      onToast('error', msg);
     }
   };
 
@@ -1376,7 +1487,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleSave} className="space-y-6">
+              <form onSubmit={handleSave} noValidate className="space-y-6">
                 {!isAdmin && (
                   <div className="rounded-[10px] bg-amber-500/10 border border-amber-400/35 px-4 py-3 text-xs text-amber-200">
                     Sign in as Studio Admin in the header above to save products to Firestore or upload 3D models.
@@ -2142,15 +2253,35 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs font-semibold text-[#fcfcfc] flex items-center gap-1.5">
+                      <div className="text-xs font-semibold text-[#fcfcfc] flex flex-wrap items-center gap-1.5">
                         <Sun className="w-4 h-4 text-[#fe1e34]" />
                         <span>3D Stage Appearance (Admin Only)</span>
+                        {hasUnsavedViewerSettings ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-[10px] font-mono uppercase tracking-wider text-amber-200">
+                            Unsaved
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-mono uppercase tracking-wider text-emerald-200">
+                            <Check className="w-2.5 h-2.5" />
+                            <span>Saved</span>
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-[#9b98a6] mt-0.5">
-                        Dial in exposure, lighting, reflections, background, color, and finish. Saved settings apply to every visitor automatically (visitors cannot alter them).
+                        Dial in exposure, lighting, reflections, background, color, and finish. Click Save Stage to apply to every visitor automatically.
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSaveStageSettings}
+                        disabled={isSavingStage || isSaving || !isAdmin}
+                        data-testid="crm-save-stage-btn"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#fe1e34] hover:bg-[#e1192d] disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        <Save className="w-3 h-3" />
+                        <span>{isSavingStage ? 'Saving...' : 'Save Stage'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={resetViewerSettings}
@@ -2178,6 +2309,34 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {stageSaveFeedback && (
+                    <div
+                      role={stageSaveFeedback.type === 'error' ? 'alert' : 'status'}
+                      className={`rounded-[8px] px-3 py-2 border text-[11px] font-mono flex items-center justify-between gap-2 ${
+                        stageSaveFeedback.type === 'success'
+                          ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                          : 'bg-red-950/40 border-[#fe1e34]/50 text-red-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {stageSaveFeedback.type === 'success' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 text-[#fe1e34] shrink-0" />
+                        )}
+                        <span>{stageSaveFeedback.text}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setStageSaveFeedback(null)}
+                        className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+                        aria-label="Dismiss stage save message"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
 
                   <div
                     className={
@@ -2244,7 +2403,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               key: 'exposure' as const,
                               min: VIEWER_LIMITS.EXPOSURE_MIN,
                               max: VIEWER_LIMITS.EXPOSURE_MAX,
-                              step: 0.02,
+                              step: 0.01,
                               unit: '',
                               decimals: 2,
                             },
@@ -2254,7 +2413,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               key: 'keyIntensity' as const,
                               min: VIEWER_LIMITS.KEY_MIN,
                               max: VIEWER_LIMITS.KEY_MAX,
-                              step: 0.05,
+                              step: 0.01,
                               unit: '',
                               decimals: 2,
                             },
@@ -2284,7 +2443,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               key: 'ambientIntensity' as const,
                               min: VIEWER_LIMITS.AMBIENT_MIN,
                               max: VIEWER_LIMITS.AMBIENT_MAX,
-                              step: 0.05,
+                              step: 0.01,
                               unit: '',
                               decimals: 2,
                             },
@@ -2294,7 +2453,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               key: 'rimIntensity' as const,
                               min: VIEWER_LIMITS.RIM_MIN,
                               max: VIEWER_LIMITS.RIM_MAX,
-                              step: 0.05,
+                              step: 0.01,
                               unit: '',
                               decimals: 2,
                             },
@@ -2304,7 +2463,7 @@ export const CrmProductsPanel: React.FC<CrmProductsPanelProps> = ({
                               key: 'envIntensity' as const,
                               min: VIEWER_LIMITS.ENV_MIN,
                               max: VIEWER_LIMITS.ENV_MAX,
-                              step: 0.05,
+                              step: 0.01,
                               unit: '',
                               decimals: 2,
                             },

@@ -539,10 +539,13 @@ export const Interactive3DModelViewer: React.FC<Interactive3DModelViewerProps> =
         }
       });
 
+      subjectHolder.rotation.set(0, 0, 0);
+      subjectHolder.position.set(0, 0, 0);
+      subjectHolder.updateMatrixWorld(true);
+
       normalizeModelGroup(nextObj, 2.25);
       subjectHolder.add(nextObj);
-      applyModelRotation(settingsRef.current);
-      applyMaterialSettings(settingsRef.current);
+      applySettings(settingsRef.current);
 
       if (!isSoftwareGl) {
         renderer.compile(scene, camera);

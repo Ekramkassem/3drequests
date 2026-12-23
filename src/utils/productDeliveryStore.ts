@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   type Timestamp,
 } from 'firebase/firestore';
@@ -357,6 +358,43 @@ export async function saveStudioProduct(
     return {
       ok: false,
       error: error instanceof Error ? error.message : 'Failed to save product to Firestore.',
+    };
+  }
+}
+
+export async function saveProductViewerSettings(
+  productSlug: string,
+  viewerSettings: unknown
+): Promise<{ ok: boolean; viewerSettings?: ReturnType<typeof sanitizeProductViewerSettings>; error?: string }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    return { ok: false, error: 'You must be signed in as Studio Admin to save 3D stage settings.' };
+  }
+
+  const slug = slugifyProductSlug(productSlug, '');
+  if (!slug || slug.length < 2) {
+    return { ok: false, error: 'Save the product first before saving 3D stage settings.' };
+  }
+
+  const sanitized = sanitizeProductViewerSettings(viewerSettings);
+  const targetRef = doc(db, 'studio_products', slug);
+
+  try {
+    await updateDoc(targetRef, {
+      viewerSettings: sanitized,
+      updatedBy: uid.slice(0, 128),
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true, viewerSettings: sanitized };
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, `studio_products/${slug}`);
+    } catch {
+      // Logged
+    }
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Failed to save 3D stage settings to Firestore.',
     };
   }
 }

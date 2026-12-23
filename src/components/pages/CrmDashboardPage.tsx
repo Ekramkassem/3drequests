@@ -1139,25 +1139,21 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
           </div>
         )}
 
-        {(migrationStatus || fetchError || authError || syncError || gmailError || toast) && (
+        {(migrationStatus || fetchError || authError || syncError || gmailError) && (
           <div
             className={`rounded-[10px] px-4 py-3 border flex items-center justify-between gap-3 text-xs font-mono ${
               migrationStatus
                 ? 'bg-cyan-950/40 border-cyan-500/40 text-cyan-200'
-                : toast?.type === 'success'
-                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                  : 'bg-red-950/40 border-[#fe1e34]/50 text-red-200'
+                : 'bg-red-950/40 border-[#fe1e34]/50 text-red-200'
             }`}
           >
             <div className="flex items-center gap-2">
               {migrationStatus ? (
                 <Cloud className="w-4 h-4 text-cyan-400 shrink-0 animate-pulse" />
-              ) : toast?.type === 'success' ? (
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
               ) : (
                 <Sparkles className="w-4 h-4 text-[#fe1e34] shrink-0" />
               )}
-              <span>{migrationStatus || toast?.text || fetchError || gmailError || authError || syncError}</span>
+              <span>{migrationStatus || fetchError || gmailError || authError || syncError}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {fetchError && (
@@ -1171,15 +1167,40 @@ export const CrmDashboardPage: React.FC<CrmDashboardPageProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setToast(null);
-                  clearErrors();
-                }}
+                onClick={clearErrors}
                 className="text-current opacity-70 hover:opacity-100"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+          </div>
+        )}
+
+        {toast && (
+          <div
+            role={toast.type === 'error' ? 'alert' : 'status'}
+            className={`fixed bottom-5 right-5 z-[140] max-w-md rounded-[10px] px-4 py-3 border shadow-2xl flex items-center justify-between gap-3 text-xs font-mono backdrop-blur-md ${
+              toast.type === 'success'
+                ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'
+                : 'bg-red-950/95 border-[#fe1e34]/60 text-red-100'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {toast.type === 'success' ? (
+                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-[#fe1e34] shrink-0" />
+              )}
+              <span>{toast.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-current opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 

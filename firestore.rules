@@ -42,6 +42,10 @@ service cloud.firestore {
       return value is string && value.size() >= minLen && value.size() <= maxLen;
     }
 
+    function isNumberInRange(value, minVal, maxVal) {
+      return (value is int || value is float) && value >= minVal && value <= maxVal;
+    }
+
     function isValidEmail(value) {
       return isStringBounded(value, 3, 160)
         && value.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
@@ -232,20 +236,20 @@ service cloud.firestore {
           'roughness', 'metalness'
         ])
         && settings.lightingPreset in ['studio', 'warm', 'dramatic', 'high-key']
-        && settings.exposure is number && settings.exposure >= 0.2 && settings.exposure <= 2.0
-        && settings.keyIntensity is number && settings.keyIntensity >= 0 && settings.keyIntensity <= 4.0
-        && (!('keyLightAzimuth' in settings) || (settings.keyLightAzimuth is number && settings.keyLightAzimuth >= 0 && settings.keyLightAzimuth <= 360))
-        && (!('keyLightElevation' in settings) || (settings.keyLightElevation is number && settings.keyLightElevation >= 5 && settings.keyLightElevation <= 85))
-        && settings.ambientIntensity is number && settings.ambientIntensity >= 0 && settings.ambientIntensity <= 2.5
-        && settings.rimIntensity is number && settings.rimIntensity >= 0 && settings.rimIntensity <= 4.0
-        && settings.envIntensity is number && settings.envIntensity >= 0 && settings.envIntensity <= 2.0
+        && isNumberInRange(settings.exposure, 0.2, 2.0)
+        && isNumberInRange(settings.keyIntensity, 0, 4.0)
+        && (!('keyLightAzimuth' in settings) || isNumberInRange(settings.keyLightAzimuth, 0, 360))
+        && (!('keyLightElevation' in settings) || isNumberInRange(settings.keyLightElevation, 5, 85))
+        && isNumberInRange(settings.ambientIntensity, 0, 2.5)
+        && isNumberInRange(settings.rimIntensity, 0, 4.0)
+        && isNumberInRange(settings.envIntensity, 0, 2.0)
         && settings.modelColor is string && (settings.modelColor.size() == 0 || settings.modelColor.matches('^#[0-9a-fA-F]{6}$'))
         && settings.backgroundColor is string && (settings.backgroundColor.size() == 0 || settings.backgroundColor.matches('^#[0-9a-fA-F]{6}$'))
-        && (settings.roughness == null || (settings.roughness is number && settings.roughness >= 0.05 && settings.roughness <= 1.0))
-        && (settings.metalness == null || (settings.metalness is number && settings.metalness >= 0 && settings.metalness <= 1.0))
-        && (!('modelRotationX' in settings) || (settings.modelRotationX is number && settings.modelRotationX >= -180 && settings.modelRotationX <= 180))
-        && (!('modelRotationY' in settings) || (settings.modelRotationY is number && settings.modelRotationY >= -180 && settings.modelRotationY <= 180))
-        && (!('modelRotationZ' in settings) || (settings.modelRotationZ is number && settings.modelRotationZ >= -180 && settings.modelRotationZ <= 180));
+        && (settings.roughness == null || isNumberInRange(settings.roughness, 0.05, 1.0))
+        && (settings.metalness == null || isNumberInRange(settings.metalness, 0, 1.0))
+        && (!('modelRotationX' in settings) || isNumberInRange(settings.modelRotationX, -180, 180))
+        && (!('modelRotationY' in settings) || isNumberInRange(settings.modelRotationY, -180, 180))
+        && (!('modelRotationZ' in settings) || isNumberInRange(settings.modelRotationZ, -180, 180));
     }
 
     function isValidStudioProductData(data, productId) {
@@ -269,11 +273,11 @@ service cloud.firestore {
         && isStringBounded(data.name, 1, 140)
         && isStringBounded(data.description, 0, 2500)
         && isValidImageRef(data.thumbnailUrl)
-        && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 100000
+        && isNumberInRange(data.priceUsd, 0, 100000)
         && data.taxMode in ['percent', 'fixed']
-        && data.taxValue is number && data.taxValue >= 0 && data.taxValue <= 50000
-        && data.taxAmountUsd is number && data.taxAmountUsd >= 0 && data.taxAmountUsd <= 50000
-        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 150000
+        && isNumberInRange(data.taxValue, 0, 50000)
+        && isNumberInRange(data.taxAmountUsd, 0, 50000)
+        && isNumberInRange(data.totalUsd, 0, 150000)
         && data.currency == 'USD'
         && data.modelFormat in ['glb', 'gltf', 'obj', 'stl', 'fbx', '3mf', 'zip']
         && isStringBounded(data.modelFileName, 0, 180)
@@ -310,9 +314,9 @@ service cloud.firestore {
         && isValidId(data.productId, 80)
         && isStringBounded(data.productSlug, 2, 80)
         && isStringBounded(data.productName, 1, 140)
-        && data.subtotalUsd is number && data.subtotalUsd >= 0 && data.subtotalUsd <= 100000
-        && data.taxAmountUsd is number && data.taxAmountUsd >= 0 && data.taxAmountUsd <= 50000
-        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 150000
+        && isNumberInRange(data.subtotalUsd, 0, 100000)
+        && isNumberInRange(data.taxAmountUsd, 0, 50000)
+        && isNumberInRange(data.totalUsd, 0, 150000)
         && data.currency == 'USD'
         && isStringBounded(data.buyerName, 1, 120)
         && isValidEmail(data.buyerEmail)

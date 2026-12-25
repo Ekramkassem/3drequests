@@ -2663,7 +2663,7 @@ async function startServer() {
         res.status(404).json({ ok: false, error: 'API route not found.' });
         return;
       }
-      if (/^\/(crm|cms|admin|services)(\/|$)/i.test(req.path)) {
+      if (/^\/(crm|cms|admin)(\/|$)/i.test(req.path)) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       }
       if (cachedIndexHtml) {

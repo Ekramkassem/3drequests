@@ -1,6 +1,9 @@
 name: Validate Website Build
 
 on:
+  push:
+    branches:
+      - seo/fix-services-indexing-2026-12-25
   pull_request:
     branches:
       - main

@@ -3,7 +3,6 @@ Allow: /
 Disallow: /crm
 Disallow: /cms
 Disallow: /admin
-Disallow: /services
 Disallow: /api/
 
 Sitemap: https://3drequests.com/sitemap.xml

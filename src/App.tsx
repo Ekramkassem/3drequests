@@ -11,6 +11,7 @@ import {
   usePortfolioCms,
 } from './context/PortfolioCmsContext.tsx';
 import { trackPageView, trackPortfolioProjectView } from './utils/analytics.ts';
+import { DETAILED_SERVICES } from './data/studioData.ts';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const HomePage = lazy(() =>
@@ -226,11 +227,11 @@ function StudioAppShell() {
         robots: 'index, follow',
       },
       services: {
-        title: 'Studio Services & Specifications — 3d requests',
+        title: 'Custom 3D Design Services | 3D Modeling & CAD — 3D Requests',
         description:
-          'Detailed 3D production workflows, CAD deliverables, and additive manufacturing capabilities at 3d requests Studio.',
+          'Explore custom 3D modeling, character sculpting, industrial CAD, 3D printing, game-ready assets, animation, and architectural visualization by 3D Requests Studio.',
         path: '/services',
-        robots: 'noindex, nofollow',
+        robots: 'index, follow',
       },
       crm: {
         title: 'Studio Asset & Collection Manager — 3d requests',
@@ -283,6 +284,42 @@ function StudioAppShell() {
       document.head.appendChild(canonicalLink);
     }
     canonicalLink.setAttribute('href', canonicalUrl);
+
+    // Publish crawlable service structured data only while the services route is active.
+    const serviceSchemaId = 'services-structured-data';
+    let serviceSchemaScript = document.getElementById(serviceSchemaId) as HTMLScriptElement | null;
+    if (currentPage === 'services') {
+      const serviceSchema = {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: seo.title,
+        description: seo.description,
+        url: canonicalUrl,
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: DETAILED_SERVICES.map((service, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            item: {
+              '@type': 'Service',
+              name: service.title,
+              description: service.description,
+              serviceType: service.title,
+              provider: { '@id': 'https://3drequests.com/#organization' },
+            },
+          })),
+        },
+      };
+      if (!serviceSchemaScript) {
+        serviceSchemaScript = document.createElement('script');
+        serviceSchemaScript.id = serviceSchemaId;
+        serviceSchemaScript.type = 'application/ld+json';
+        document.head.appendChild(serviceSchemaScript);
+      }
+      serviceSchemaScript.textContent = JSON.stringify(serviceSchema);
+    } else {
+      serviceSchemaScript?.remove();
+    }
 
     // Track SPA hash/route page view in GA4 (strictly skips /#crm admin route)
     trackPageView({

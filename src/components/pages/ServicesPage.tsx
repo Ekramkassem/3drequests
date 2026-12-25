@@ -44,7 +44,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
           </div>
 
           <h1 className="font-display text-4xl sm:text-6xl md:text-7xl font-extrabold text-[#fcfcfc] tracking-[-0.05em] leading-[0.95] uppercase">
-            Creative Versatility. <br />
+            Custom 3D Design. <br />
             <span className="font-serif italic font-normal tracking-tight text-[#d4d2d2] normal-case lowercase text-5xl sm:text-7xl md:text-8xl">
               technical
             </span>{' '}
